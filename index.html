@@ -494,6 +494,20 @@
     async reset(id) {
       await deleteDoc(doc(db, APPROVAL_COLLECTION, id));
     },
+    // 🆕 승인 기록의 일부만 고치기 (PIN 재설정 요청·확인 등)
+    async patch(id, fields) {
+      await setDoc(
+        doc(db, APPROVAL_COLLECTION, id),
+        { ...fields, updatedAt: serverTimestamp() },
+        { merge: true }
+      );
+    },
+    // 🆕 PIN 재설정 요청이 있는 사람만 (관리자 알림용 - 요청 건수만큼만 읽어요)
+    async listResetRequests() {
+      const q = query(collection(db, APPROVAL_COLLECTION), where("resetRequest.at", ">", ""));
+      const snap = await getDocs(q);
+      return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    },
     async deleteAll() {
       const snap = await getDocs(collection(db, APPROVAL_COLLECTION));
       await Promise.all(snap.docs.map((d) => deleteDoc(doc(db, APPROVAL_COLLECTION, d.id))));
@@ -722,7 +736,7 @@
   window.dispatchEvent(new Event("firestore-ready"));
 </script>
 
-<script src="app.js?v=20261130d3"></script>
+<script src="app.js?v=20261129d3"></script>
 
 <script>
   if ("serviceWorker" in navigator) {
