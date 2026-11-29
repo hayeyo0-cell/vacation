@@ -2620,9 +2620,23 @@ function findNightPair(record) {
 // branch: "경산"
 // 참고: 오늘/전날의 요일(평일·토요일·휴일)은 각 날짜별로 실제 계산해서 정원표를 조회하기 때문에,
 // 평일→토요일, 토요일→휴일, 휴일→평일 등 요일이 바뀌는 경계에서도 별도 분기 없이 자동으로 맞게 처리돼요.
+// 야간대기 교번 - 보장인원 포함 야간휴가를 이 대기가 충당하면 그 사람이 다음날 그대로 비번(대4~)으로 넘어가서
+// 다음날 따로 충당할 자리가 안 생겨요 → 그래서 다음날 휴가 +1이 가능한 거예요.
+const NIGHT_STANDBY_CODES = {
+  경산: ["대4"]
+};
+// 전날 야간대기가 병가·청휴 등 "보장인원 미포함" 휴가로 빠졌는지 - 그날 야간휴가는 주간대기가 충당해야 해서
+// 다음날 그 주간대기 자리를 또 충당해야 하니, 다음날 +1을 열지 않아요.
+function nightStandbyAbsent_(branch, prevDayActiveRecords) {
+  const codes = NIGHT_STANDBY_CODES[branch] || [];
+  if (!codes.length) return false;
+  return (prevDayActiveRecords || []).some(r => codes.includes(String(r.dia || "").trim()) && !isCapacityType(r.vacationType));
+}
 function gyeongsanCapacity(branch, dateStr, activeRecords, holidaySet, prevDayActiveRecords) {
   const table = GUARANTEE_BY_BRANCH[branch] || GUARANTEE_BY_BRANCH["경산"];
   let base = table[getDayType(dateStr, holidaySet)];
+  // 전날 야간대기(대4)가 보장인원 미포함 휴가로 빠졌으면 다음날 +1 없음
+  if (nightStandbyAbsent_(branch, prevDayActiveRecords)) return base;
   // 엄격 검증: 비번 +1은 "보장인원에 실제로 자리를 차지하는" 비번일 때만 적용해요.
   // - 오늘: 보장인원 포함 종류이면서 비번인 기록 (DIA가 "25~"처럼 "~"로 끝나거나 "비번" 표기, 또는 연차비/분지비/장재비 같은 야간 짝 종류)
   // - 전날: 야간 DIA이면서, 다음날 짝(비번) 종류가 보장인원 포함인 기록 (연차/분지/장재 야간만 해당)
@@ -3579,10 +3593,10 @@ function MainScreen({
     // 비번을 먼저 신청해둔 경우 - 비번 자리는 이미 확보돼 있으니 다음날 정원 확인이 필요 없어요
     if (findCompatibleOffDutyRecord_(nextDayActive, currentUser.id, formType)) return false;
     const nextDayCapacityCount = nextDayActive.filter(v => isCapacityType(v.vacationType)).length;
-    const nextDayCapacity = gyeongsanCapacity(currentUser.branch, nextDateStr, nextDayActive, holidaySet, [{
+    const nextDayCapacity = gyeongsanCapacity(currentUser.branch, nextDateStr, nextDayActive, holidaySet, [...activeRecordsForCapacity, {
       dia: formDia,
       vacationType: formType
-    }] // 지금 입력 중인 야간 신청 자체가 다음날 비번 자리를 열어주는 조건
+    }] // 지금 입력 중인 야간 신청 자체가 다음날 비번 자리를 열어주는 조건 (+ 오늘 야간대기 유고 여부 확인용 오늘 기록)
     );
     return nextDayCapacityCount >= nextDayCapacity;
   })() : false;
@@ -3993,7 +4007,7 @@ function MainScreen({
         // 비번을 먼저 신청해둔 경우도 자리가 이미 확보돼 있어서 확인이 필요 없어요.
         if (isCapacityType(formType) && !existingOffDuty) {
           const nextDayCapacityCount = nextDayActive.filter(v => isCapacityType(v.vacationType)).length;
-          const nextDayCapacity = gyeongsanCapacity(currentUser.branch, nextDateStr, nextDayActive, holidaySet, [{
+          const nextDayCapacity = gyeongsanCapacity(currentUser.branch, nextDateStr, nextDayActive, holidaySet, [...freshActive, {
             dia: formDia,
             vacationType: formType
           }]);
