@@ -632,6 +632,65 @@ function claimDevice_(user, approvalData, managers) {
     return true;
   });
 }
+// 🆕 PIN 틀림 횟수 제한 - 5번 틀리면 10분 동안 못 넣어요 (아무 번호나 계속 넣어보는 것 막기)
+// 이 기기 기준 기록 + 새 기기 로그인은 서버(승인 기록)에도 같이 기록해서, 다른 기기로 옮겨가며 시도해도 막혀요.
+const PIN_LOCK_MAX = 5;
+const PIN_LOCK_MS = 10 * 60 * 1000;
+function pinLockKey_(id) {
+  return "pin_lock_" + id + (window.APP_STORAGE_SUFFIX || "");
+}
+function getPinLock_(id) {
+  try {
+    const v = JSON.parse(localStorage.getItem(pinLockKey_(id)) || "null");
+    return v && typeof v === "object" ? v : {
+      count: 0,
+      until: 0
+    };
+  } catch (e) {
+    return {
+      count: 0,
+      until: 0
+    };
+  }
+}
+// 잠겨 있으면 남은 분, 아니면 0
+function pinLockLeftMin_(lock) {
+  const until = lock && lock.until || 0;
+  return until > Date.now() ? Math.ceil((until - Date.now()) / 60000) : 0;
+}
+function pinLockedText_(min) {
+  return `PIN을 ${PIN_LOCK_MAX}번 틀려서 잠겼어요. ${min}분 뒤에 다시 시도해주세요.`;
+}
+// 틀린 횟수 하나 올리기 → 새 잠금 상태 돌려줘요
+function nextPinLock_(lock) {
+  const prev = lock && !(lock.until && lock.until <= Date.now()) ? lock.count || 0 : 0;
+  const count = prev + 1;
+  if (count >= PIN_LOCK_MAX) return {
+    count: 0,
+    until: Date.now() + PIN_LOCK_MS
+  };
+  return {
+    count,
+    until: 0
+  };
+}
+function pinFailText_(lock) {
+  const min = pinLockLeftMin_(lock);
+  if (min) return pinLockedText_(min);
+  return `PIN이 일치하지 않아요 (${PIN_LOCK_MAX - (lock.count || 0)}번 더 틀리면 10분 동안 잠겨요)`;
+}
+function recordPinFailLocal_(id) {
+  const next = nextPinLock_(getPinLock_(id));
+  try {
+    localStorage.setItem(pinLockKey_(id), JSON.stringify(next));
+  } catch (e) {}
+  return next;
+}
+function clearPinLockLocal_(id) {
+  try {
+    localStorage.removeItem(pinLockKey_(id));
+  } catch (e) {}
+}
 function saveLocalAuth(list) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
 }
@@ -1074,6 +1133,7 @@ function App() {
   const [pendingNameId, setPendingNameId] = useState("");
   const [pendingCode, setPendingCode] = useState("");
   const [loginTarget, setLoginTarget] = useState(null);
+  const [resetTarget, setResetTarget] = useState(null); // 🆕 PIN 재설정을 요청한 사람 (기다리는 화면용)
   const [pinError, setPinError] = useState("");
   const [firstPin, setFirstPin] = useState(""); // PIN 최초 설정 시 재입력 확인용
 
@@ -1294,11 +1354,24 @@ function App() {
       setStep("main");
       return;
     }
-    waitForFirestore().then(() => window.ApprovalAPI.request({
-      id: selectedEmp.id,
-      name: selectedEmp.name,
-      branch: selectedEmp.branch
-    })).then(() => setStep("pendingApproval")).catch(err => {
+    // 🆕 PIN 재설정을 관리자가 확인했고, 요청한 그 기기에서 다시 등록하는 거면 재승인 없이 바로 써요
+    waitForFirestore().then(() => window.ApprovalAPI.getStatus(selectedEmp.id)).then(prev => {
+      const me = getDeviceId_();
+      const autoOk = !!(prev && prev.status === "reset" && prev.resetDeviceId && me && prev.resetDeviceId === me);
+      return window.ApprovalAPI.request({
+        id: selectedEmp.id,
+        name: selectedEmp.name,
+        branch: selectedEmp.branch
+      }).then(() => {
+        if (!autoOk) return false;
+        return window.ApprovalAPI.setStatus(selectedEmp.id, "approved").then(() => window.ApprovalAPI.patch(selectedEmp.id, {
+          resetDeviceId: null
+        })).then(() => window.AuthAPI.setActiveDevice(selectedEmp.id, me)).then(() => true);
+      });
+    }).then(ok => {
+      if (ok) alert("새 PIN으로 등록했어요. 바로 사용할 수 있어요.");
+      setStep(ok ? "main" : "pendingApproval");
+    }).catch(err => {
       console.error(err);
       alert("승인 요청 중 오류가 발생했어요: " + (err && err.message ? err.message : err));
       setStep("pendingApproval");
@@ -1330,10 +1403,16 @@ function App() {
     setPinError("");
   };
   const handleLoginPin = pin => {
-    if (loginTarget.pin !== pin) {
-      setPinError("PIN이 일치하지 않아요");
+    const lockMin = pinLockLeftMin_(getPinLock_(loginTarget.id));
+    if (lockMin) {
+      setPinError(pinLockedText_(lockMin));
       return;
     }
+    if (loginTarget.pin !== pin) {
+      setPinError(pinFailText_(recordPinFailLocal_(loginTarget.id)));
+      return;
+    }
+    clearPinLockLocal_(loginTarget.id);
 
     // 🆕 예전(이 기능 생기기 전)에 등록한 사람은 서버에 PIN 해시가 없을 수 있어요.
     // 정상적으로 로그인에 성공한 이 순간, 조용히 백그라운드로 해시를 채워둬서
@@ -1388,6 +1467,12 @@ function App() {
       // (자리 바꿀 때 ID는 고정, 이름을 서로 바꾸는 방식으로 운영하고 계셔서, 그 사람이
       // "진짜로 없어졌는지"는 이름으로 찾아야 정확해요)
       const stillInRoster = (employees || []).some(e => e.name === loginTarget.name && e.branch === loginTarget.branch);
+      // 🆕 관리자가 PIN 재설정을 확인한 상태 - 예전 PIN은 더 못 써요. 새 PIN 정하기로 보내요
+      if (data && data.status === "reset" && stillInRoster) {
+        alert("관리자가 PIN 재설정을 확인했어요. 새 PIN을 정해주세요.");
+        startNewPin_(lt);
+        return null;
+      }
       if (!data) {
         // 승인 기록이 없어졌어요 - 관리자가 "기록삭제"를 눌렀거나, 예전 TEST_MODE 가입자예요.
         if (!stillInRoster) {
@@ -1423,6 +1508,11 @@ function App() {
   // 🆕 다른 브라우저(새 기기 취급되는 상황)에서 이미 승인된 계정으로 로그인 - 서버에 저장된
   // PIN 해시랑 대조해서 확인해요. 성공하면 이 브라우저에도 로컬로 저장해서 다음부턴 빠르게 써요.
   const handleCrossBrowserPin = pin => {
+    const localMin = pinLockLeftMin_(getPinLock_(selectedEmp.id));
+    if (localMin) {
+      setPinError(pinLockedText_(localMin));
+      return;
+    }
     hashPin(selectedEmp.id, pin).then(pinHash => waitForFirestore().then(() => Promise.all([window.AuthAPI.getPinHash(selectedEmp.id), window.ApprovalAPI.getStatus(selectedEmp.id)])).then(([storedHash, approvalData]) => {
       if (!approvalData || approvalData.status !== "approved") {
         setPinError("이 계정은 지금 승인된 상태가 아니에요. 관리자에게 문의해주세요.");
@@ -1432,10 +1522,26 @@ function App() {
         setPinError("이 계정은 아직 이 방법으로 로그인할 수 없어요. 원래 쓰던 기기에서 한 번 로그인해주시면 다음부터 가능해져요.");
         return;
       }
-      if (storedHash !== pinHash) {
-        setPinError("PIN이 일치하지 않아요");
+      // 서버에 기록된 잠금 (다른 기기에서 틀린 것까지 합쳐서)
+      const serverLock = approvalData.pinLock || null;
+      const serverMin = pinLockLeftMin_(serverLock);
+      if (serverMin) {
+        setPinError(pinLockedText_(serverMin));
         return;
       }
+      if (storedHash !== pinHash) {
+        recordPinFailLocal_(selectedEmp.id);
+        const next = nextPinLock_(serverLock);
+        setPinError(pinFailText_(next));
+        window.ApprovalAPI.patch && window.ApprovalAPI.patch(selectedEmp.id, {
+          pinLock: next
+        }).catch(err => console.error("PIN 잠금 기록 실패:", err));
+        return;
+      }
+      clearPinLockLocal_(selectedEmp.id);
+      if (serverLock && (serverLock.count || serverLock.until) && window.ApprovalAPI.patch) window.ApprovalAPI.patch(selectedEmp.id, {
+        pinLock: null
+      }).catch(() => {});
       // 🆕 여기서도 명단에 아직 있는지 확인해요 (이름 기준)
       const stillInRoster = (employees || []).some(e => e.name === selectedEmp.name && e.branch === selectedEmp.branch);
       if (!stillInRoster) {
@@ -1472,15 +1578,80 @@ function App() {
 
   // PIN을 잊었을 때 - 이 기기에 저장된 "본인 것만" 지우고 처음부터 다시 등록하게 해요.
   // (다른 사람이 같은 기기에 같이 등록되어 있어도 그 사람 건 안 건드려요)
-  const handleForgotPin = () => {
-    if (!loginTarget) return;
-    if (!confirm(`${loginTarget.name}님의 이 기기 등록 정보를 지우고 처음부터 다시 등록할까요?\n\n⚠️ 먼저 관리자에게 '기록삭제'를 요청해주세요.\n기록삭제 전에 다시 등록하면 원래 PIN을 다시 물어봐요.\n(새로 등록하면 관리자 승인을 다시 받아야 해요)`)) return;
-    const updated = localAuth.filter(a => a.id !== loginTarget.id);
+  // 🆕 PIN을 잊었을 때 - 관리자에게 앱으로 "PIN 재설정"을 요청해요 (쓰던 기기·새 기기 모두)
+  // 관리자가 확인하면 서버의 예전 PIN이 지워지고 새 PIN으로 다시 등록할 수 있어요.
+  // 원래 쓰던 이 기기에서 요청했으면 다시 등록할 때 재승인 없이 바로 써요.
+  const startNewPin_ = target => {
+    const updated = loadLocalAuth().filter(a => a.id !== target.id);
     saveLocalAuth(updated);
     setLocalAuth(updated);
     setLoginTarget(null);
+    setResetTarget(null);
+    setSelectedEmp({
+      id: target.id,
+      name: target.name,
+      branch: target.branch
+    });
+    setFirstPin("");
     setPinError("");
-    setStep("chooseBranch");
+    setStep("setPin");
+  };
+  const handleForgotPin = () => {
+    const target = step === "crossBrowserPin" ? selectedEmp : loginTarget;
+    if (!target) return;
+    const sameDevice = step === "loginPin"; // 로그인 화면(이 기기에 등록된 사람)에서 누른 경우 = 원래 쓰던 기기
+    waitForFirestore().then(() => window.ApprovalAPI.getStatus(target.id)).then(data => {
+      if (data && data.name && data.name !== target.name) {
+        alert("자리 변경 후 기록 정리가 아직 안 됐어요.\n관리자(운용)가 앱을 한 번 연 뒤 다시 시도해주세요.");
+        return;
+      }
+      // 이미 관리자가 확인했거나(재설정됨) 기록이 지워진 경우 - 바로 새 PIN 정하기
+      if (!data || data.status === "reset") {
+        alert("관리자가 확인했어요. 새 PIN을 정해주세요.");
+        startNewPin_(target);
+        return;
+      }
+      if (data.resetRequest) {
+        setResetTarget(target);
+        setStep("resetRequested");
+        return;
+      }
+      if (!confirm(`${target.name}님, 관리자에게 PIN 재설정을 요청할까요?\n\n관리자가 확인하면 새 PIN으로 다시 등록할 수 있어요.\n${sameDevice ? "(지금 쓰는 이 폰이라 재승인 없이 바로 사용할 수 있어요)" : "(새 기기라서 다시 등록한 뒤 관리자 승인을 한 번 더 받아요)"}\n휴가 기록은 그대로 남아 있어요.`)) return;
+      return window.ApprovalAPI.patch(target.id, {
+        resetRequest: {
+          at: new Date().toISOString(),
+          deviceId: getDeviceId_(),
+          sameDevice
+        }
+      }).then(() => {
+        setResetTarget(target);
+        setPinError("");
+        setStep("resetRequested");
+      });
+    }).catch(err => {
+      console.error(err);
+      alert("요청 중 오류가 발생했어요: " + (err && err.message ? err.message : err));
+    });
+  };
+  // 재설정 요청 후 - 관리자가 확인했는지 보기
+  const handleCheckReset = () => {
+    const target = resetTarget;
+    if (!target) return;
+    waitForFirestore().then(() => window.ApprovalAPI.getStatus(target.id)).then(data => {
+      if (!data || data.status === "reset") {
+        alert("관리자가 확인했어요. 새 PIN을 정해주세요.");
+        startNewPin_(target);
+      } else if (data.resetRequest) {
+        alert("아직 관리자가 확인하기 전이에요. 조금만 기다려주세요.");
+      } else {
+        alert("관리자가 요청을 거절했어요. 관리자에게 직접 문의해주세요.");
+        setResetTarget(null);
+        setStep(localAuth.length ? "loginName" : "chooseBranch");
+      }
+    }).catch(err => {
+      console.error(err);
+      alert("확인 중 오류가 발생했어요: " + (err && err.message ? err.message : err));
+    });
   };
 
   // 공용 PC 등, 이 기기에 운용 인원을 추가로 등록할 때 사용 (기존 등록자는 유지됨, 기관사는 등록 불가)
@@ -1745,7 +1916,31 @@ function App() {
         marginTop: "20px"
       },
       onClick: handleForgotPin
-    }, "PIN을 잊으셨나요? 다시 등록하기"));
+    }, "PIN을 잊으셨나요? 관리자에게 재설정 요청"));
+  }
+
+  // 🆕 PIN 재설정 요청 후 기다리는 화면
+  if (step === "resetRequested") {
+    return /*#__PURE__*/React.createElement("div", {
+      style: styles.screen
+    }, /*#__PURE__*/React.createElement("div", {
+      style: styles.title
+    }, "PIN 재설정을 요청했어요 ⏳"), /*#__PURE__*/React.createElement("div", {
+      style: styles.subText
+    }, resetTarget ? resetTarget.name + "님, " : "", "관리자에게 알림이 갔어요.", /*#__PURE__*/React.createElement("br", null), "관리자가 확인하면 새 PIN으로 다시 등록할 수 있어요.", /*#__PURE__*/React.createElement("br", null), "휴가 기록은 그대로 남아 있어요."), /*#__PURE__*/React.createElement("button", {
+      style: styles.primaryButton,
+      onClick: handleCheckReset
+    }, "관리자가 확인했는지 보기"), /*#__PURE__*/React.createElement("button", {
+      style: {
+        ...styles.button,
+        border: "none",
+        color: "#888"
+      },
+      onClick: () => {
+        setResetTarget(null);
+        setStep(localAuth.length ? "loginName" : "chooseBranch");
+      }
+    }, "나가기"));
   }
 
   // 🆕 다른 브라우저(새 기기 취급)에서, 이미 승인된 계정이면 PIN만 확인하고 바로 로그인
@@ -1756,7 +1951,11 @@ function App() {
       style: styles.title
     }, selectedEmp === null || selectedEmp === void 0 ? void 0 : selectedEmp.name, "님, 이미 승인된 계정이에요"), /*#__PURE__*/React.createElement("div", {
       style: styles.subText
-    }, "원래 쓰시던 PIN을 입력하면 이 브라우저에서도 바로 로그인돼요"), /*#__PURE__*/React.createElement(PinPad, {
+    }, "원래 쓰시던 PIN을 넣으면 ", /*#__PURE__*/React.createElement("b", {
+      style: {
+        color: "#0F6E56"
+      }
+    }, "재승인 없이"), " 이 기기에서 바로 사용할 수 있어요", /*#__PURE__*/React.createElement("br", null), "(예전에 쓰던 기기는 자동으로 로그아웃돼요)"), /*#__PURE__*/React.createElement(PinPad, {
       onComplete: handleCrossBrowserPin,
       error: pinError
     }), /*#__PURE__*/React.createElement("button", {
@@ -1776,7 +1975,13 @@ function App() {
         marginTop: "16px",
         fontSize: "13px"
       }
-    }, "PIN이 기억 안 나시면, 관리자에게 '기록삭제'를 요청해주세요."));
+    }, "PIN이 기억 안 나시면 아래 버튼으로 관리자에게 재설정을 요청해주세요."), /*#__PURE__*/React.createElement("button", {
+      style: {
+        ...styles.button,
+        marginTop: "10px"
+      },
+      onClick: handleForgotPin
+    }, "PIN을 잊으셨나요? 관리자에게 재설정 요청"));
   }
 
   // 메인 화면 - 날짜별 조회
@@ -2860,6 +3065,34 @@ function MainScreen({
       alert("자리 변경 후 직원번호 자동 정리에 실패했어요.\n관리자 메뉴 → 교번 변경 예약에서 '지금 정리'를 눌러주세요.\n\n" + (err && err.message ? err.message : err));
     });
   }, [currentUser && currentUser.id, managers.length, (employees || []).length]);
+  // 🆕 관리자 알림 - PIN 재설정 요청·승인 대기가 있으면 앱 열 때 알려주고, ⚙️관리자 버튼에 숫자를 띄워요
+  const [adminAlert, setAdminAlert] = useState({
+    reset: 0,
+    pending: 0
+  });
+  const loadAdminAlert_ = (showPopup) => {
+    if (!(isAdmin || isSuperAdmin)) return;
+    const branch = currentUser && currentUser.branch;
+    if (!branch || !window.ApprovalAPI || !window.ApprovalAPI.listResetRequests) return;
+    waitForFirestore().then(() => Promise.all([window.ApprovalAPI.listResetRequests(), window.ApprovalAPI.listPending()])).then(([resetList, pendingList]) => {
+      const reset = (resetList || []).filter(p => p.branch === branch && p.resetRequest).length;
+      const pending = (pendingList || []).filter(p => p.branch === branch && !p.resetRequest).length;
+      setAdminAlert({
+        reset,
+        pending
+      });
+      if (showPopup && (reset || pending)) {
+        const lines = [];
+        if (reset) lines.push(`🔑 PIN 재설정 요청 ${reset}건`);
+        if (pending) lines.push(`⏳ 승인 대기 ${pending}건`);
+        alert(`${lines.join("\n")}\n\n⚙️ 관리자 → 승인 관리에서 확인해주세요.`);
+      }
+    }).catch(err => console.error("관리자 알림 확인 실패:", err));
+  };
+  useEffect(() => {
+    loadAdminAlert_(true);
+  }, [currentUser && currentUser.id, isAdmin, isSuperAdmin]);
+  const adminAlertCount = adminAlert.reset + adminAlert.pending;
   const [showAdmin, setShowAdmin] = useState(false);
   const [showManagerAdmin, setShowManagerAdmin] = useState(false);
   const [showImportTest, setShowImportTest] = useState(false);
@@ -4725,9 +4958,14 @@ function MainScreen({
     }
   }, (isAdmin || isSuperAdmin) && !ghosting && /*#__PURE__*/React.createElement("button", {
     "aria-label": "관리자 메뉴",
-    style: HEADER_ICON_BTN_,
+    style: {
+      ...HEADER_ICON_BTN_,
+      position: "relative"
+    },
     onClick: () => isAdmin ? openPanel(setShowAdminMenu) : setActingAsManager(v => !v)
-  }, headerBtnInner_("⚙️", "관리자")), currentUser.branch === "경산" && !isMidManager && !ghosting && /*#__PURE__*/React.createElement("a", {
+  }, headerBtnInner_("⚙️", "관리자"), isAdmin && adminAlertCount > 0 && /*#__PURE__*/React.createElement("span", {
+    style: ALERT_BADGE_
+  }, adminAlertCount)), currentUser.branch === "경산" && !isMidManager && !ghosting && /*#__PURE__*/React.createElement("a", {
     href: BAND_URL,
     target: "_blank",
     rel: "noopener noreferrer",
@@ -5763,7 +6001,14 @@ function MainScreen({
       setShowAdminMenu(false);
       openPanel(setShowAdmin);
     }
-  }, "승인 관리"), /*#__PURE__*/React.createElement("button", {
+  }, "승인 관리", adminAlertCount > 0 && /*#__PURE__*/React.createElement("span", {
+    style: {
+      ...ALERT_BADGE_,
+      position: "static",
+      marginLeft: "6px",
+      display: "inline-block"
+    }
+  }, adminAlert.reset ? `PIN ${adminAlert.reset}` : "", adminAlert.reset && adminAlert.pending ? " · " : "", adminAlert.pending ? `대기 ${adminAlert.pending}` : "")), /*#__PURE__*/React.createElement("button", {
     style: styles.button,
     onClick: () => {
       setShowAdminMenu(false);
@@ -5805,7 +6050,10 @@ function MainScreen({
   }, /*#__PURE__*/React.createElement(AdminPanel, {
     branch: currentUser.branch,
     isSuperAdmin: isSuperAdmin,
-    onClose: closeModal,
+    onClose: () => {
+      closeModal();
+      loadAdminAlert_(false);
+    },
     employees: employees,
     managers: managers
   })), showManagerAdmin && /*#__PURE__*/React.createElement(ErrorBoundary, {
@@ -6281,13 +6529,16 @@ const GUIDE_ITEMS = [{
   a: ["명절 응모 기간에는 달력 위에 **🎋 응모 배너**가 나타나요. 배너의 **응모하기**를 눌러 신청하면 추첨으로 정해져요.", "응모한 뒤에는 명절이 끝날 때까지 배너에서 응모 내역과 결과를 확인할 수 있어요.", "**야간**은 다음날(비번)과 묶어서 **🌙 연계 응모**로만 신청할 수 있어요. 이틀 모두 당첨돼야 확정되고, 하루만 당첨되는 일은 없어요.", "**명절 첫날 비번**과 **명절 마지막 날 야간**은 응모할 수 없어요. (명절 밖의 날짜를 먼저 잡게 되는 경우라서요)", "결과는 앱을 열 때 알림으로도 알려드려요."]
 }, {
   q: "다른 폰에서도 쓸 수 있어요?",
-  a: ["한 사람은 **한 기기에서만** 쓸 수 있어요.", "새 폰에서 이름을 고르고 원래 PIN을 넣으면, **\"다른 기기에서 로그인되어 있어요\"** 안내가 떠요. 확인을 누르면 새 폰으로 넘어오고 예전 폰은 로그아웃돼요.", "카카오톡·밴드에서 링크를 누르면 다른 기기로 인식될 수 있어요. 휴가앱은 **홈 화면 아이콘**으로 열어주세요."]
+  a: ["한 사람은 **한 기기에서만** 쓸 수 있어요.", "새 폰에서 이름을 고르고 원래 PIN을 넣으면, **\"다른 기기에서 로그인되어 있어요\"** 안내가 떠요. 확인을 누르면 새 폰으로 넘어오고 예전 폰은 로그아웃돼요.", "새 폰에서 **원래 PIN이 기억나지 않으면**, 그 화면의 **PIN을 잊으셨나요? 관리자에게 재설정 요청**을 눌러주세요. (아래 \"PIN을 잊었어요\" 참고)", "카카오톡·밴드에서 링크를 누르면 다른 기기로 인식될 수 있어요. 휴가앱은 **홈 화면 아이콘**으로 열어주세요."]
+}, {
+  q: "PIN을 여러 번 틀렸더니 잠겼어요.",
+  a: ["다른 사람이 아무 번호나 계속 넣어보는 걸 막으려고, PIN을 **5번 틀리면 10분 동안** 넣을 수 없어요.", "10분 뒤에 다시 넣으면 돼요. PIN이 정말 기억 안 나면 **PIN을 잊으셨나요? 관리자에게 재설정 요청**을 눌러주세요."]
 }, {
   q: "PIN을 바꾸고 싶어요.",
   a: ["**내 휴가현황** 맨 아래 **🔒 PIN 변경**에서 지금 PIN과 새 PIN을 넣으면 바로 바뀌어요.", "승인은 그대로라 다시 등록하거나 승인을 받을 필요가 없어요."]
 }, {
   q: "PIN을 잊었어요.",
-  a: ["PIN을 잊었다면 먼저 **관리자에게 '기록삭제'를 요청**해주세요.", "관리자가 기록삭제를 한 뒤, 로그인 화면의 **PIN을 잊으셨나요? 다시 등록하기**를 누르고 새 PIN으로 처음부터 등록하면 돼요.", "새로 등록하면 **관리자 승인을 다시 받아야** 해요. 휴가 기록은 지워지지 않고 그대로 남아 있어요."]
+  a: ["로그인 화면의 **PIN을 잊으셨나요? 관리자에게 재설정 요청**을 눌러주세요. 관리자에게 따로 연락하지 않아도 앱으로 알림이 가요.", "관리자가 확인한 뒤 앱을 다시 열고 같은 버튼(또는 **관리자가 확인했는지 보기**)을 누르면 **새 PIN**을 정할 수 있어요.", "• **쓰던 폰**에서 요청했으면 새 PIN을 정하면 **바로 사용**할 수 있어요.", "• **새 폰**에서 요청했으면 새 PIN을 정한 뒤 **관리자 승인을 한 번 더** 받아요.", "휴가 기록은 지워지지 않고 그대로 남아 있어요."]
 }];
 
 // "**굵게**" 표시를 실제 굵은 글씨로 바꿔요
@@ -7399,6 +7650,23 @@ function implicitLotteryPairs_(event, entries) {
 /* ------------------------------------------------------------------ */
 // 명절 추첨 이벤트의 마지막 대상 날짜 (지난 추첨 판단·1년 뒤 자동 정리 기준)
 // 상단 밴드 바로가기 아이콘 (이미지 파일을 따로 올리지 않아도 되게 코드 안에 넣어뒀어요)
+// 🆕 빨간 숫자 알림 (관리자 버튼 등)
+const ALERT_BADGE_ = {
+  position: "absolute",
+  top: "-6px",
+  right: "-6px",
+  minWidth: "18px",
+  height: "18px",
+  padding: "0 5px",
+  borderRadius: "999px",
+  background: "#e02020",
+  color: "#fff",
+  fontSize: "11px",
+  fontWeight: 800,
+  lineHeight: "18px",
+  textAlign: "center",
+  boxSizing: "border-box"
+};
 const HEADER_ICON_BTN_ = {
   width: "52px",
   height: "46px",
@@ -8743,12 +9011,18 @@ function AdminPanel({
   const [viewBranch, setViewBranch] = useState(branch); // 전체관리자만 전환 가능, 그 외엔 항상 본인 소속
   const [pending, setPending] = useState([]);
   const [approved, setApproved] = useState([]);
+  const [resets, setResets] = useState([]); // 🆕 PIN 재설정 요청
   const [loading, setLoading] = useState(true);
   const load = () => {
     setLoading(true);
     waitForFirestore().then(() => Promise.all([window.ApprovalAPI.listPending(), window.ApprovalAPI.listApproved()])).then(([pendingList, approvedList]) => {
-      setPending((pendingList || []).filter(p => p.branch === viewBranch));
-      setApproved((approvedList || []).filter(p => p.branch === viewBranch));
+      const pl = (pendingList || []).filter(p => p.branch === viewBranch);
+      const al = (approvedList || []).filter(p => p.branch === viewBranch);
+      const rl = [...al, ...pl].filter(p => p.resetRequest);
+      setPending(pl);
+      setApproved(al);
+      setResets(rl);
+      if (rl.length) setTab("reset");
     }).catch(err => alert("불러오기 실패: " + (err && err.message ? err.message : err))).finally(() => setLoading(false));
   };
   useEffect(() => {
@@ -8757,6 +9031,38 @@ function AdminPanel({
   const handleAction = (id, status) => {
     window.ApprovalAPI.setStatus(id, status).then(() => {
       setPending(prev => prev.filter(p => p.id !== id));
+    });
+  };
+  // 🆕 PIN 재설정 요청 확인 - 예전 PIN을 지우고 "재설정됨"으로 바꿔요 (휴가 기록은 그대로)
+  // 쓰던 기기에서 요청했으면 그 기기에서 다시 등록할 때 재승인 없이 바로 써요.
+  const handleResetConfirm = p => {
+    const r = p.resetRequest || {};
+    if (!confirm(`${p.name}님의 PIN 재설정 요청을 확인할까요?\n\n${r.sameDevice ? "쓰던 폰에서 요청했어요. 새 PIN을 정하면 바로 사용할 수 있어요." : "새 폰에서 요청했어요. 새 PIN으로 다시 등록하면 '승인 대기'에 올라와요. 그때 승인해주세요."}`)) return;
+    window.ApprovalAPI.patch(p.id, {
+      status: "reset",
+      pinHash: null,
+      resetRequest: null,
+      resetDeviceId: r.sameDevice ? r.deviceId || null : null,
+      resetAt: new Date().toISOString()
+    }).then(() => {
+      setResets(prev => prev.filter(a => a.id !== p.id));
+      setApproved(prev => prev.filter(a => a.id !== p.id));
+      setPending(prev => prev.filter(a => a.id !== p.id));
+      alert(`${p.name}님 PIN 재설정을 확인했어요.`);
+    }).catch(err => {
+      console.error(err);
+      alert("처리 실패: " + (err && err.message ? err.message : err));
+    });
+  };
+  const handleResetReject = p => {
+    if (!confirm(`${p.name}님의 PIN 재설정 요청을 거절할까요?\n(본인이 요청한 게 아니면 거절해주세요)`)) return;
+    window.ApprovalAPI.patch(p.id, {
+      resetRequest: null
+    }).then(() => {
+      setResets(prev => prev.filter(a => a.id !== p.id));
+    }).catch(err => {
+      console.error(err);
+      alert("처리 실패: " + (err && err.message ? err.message : err));
     });
   };
   const handleResetDevice = p => {
@@ -8800,6 +9106,15 @@ function AdminPanel({
     style: tab === "pending" ? adminStyles.tabBtnActive : adminStyles.tabBtn,
     onClick: () => setTab("pending")
   }, "승인 대기 (", pending.length, ")"), /*#__PURE__*/React.createElement("button", {
+    style: {
+      ...(tab === "reset" ? adminStyles.tabBtnActive : adminStyles.tabBtn),
+      ...(resets.length && tab !== "reset" ? {
+        color: "#e02020",
+        borderColor: "#e02020"
+      } : {})
+    },
+    onClick: () => setTab("reset")
+  }, "PIN 재설정 (", resets.length, ")"), /*#__PURE__*/React.createElement("button", {
     style: tab === "approved" ? adminStyles.tabBtnActive : adminStyles.tabBtn,
     onClick: () => setTab("approved")
   }, "승인된 사용자")), TEST_MODE && /*#__PURE__*/React.createElement("button", {
@@ -8841,7 +9156,48 @@ function AdminPanel({
   }, "승인"), /*#__PURE__*/React.createElement("button", {
     style: adminStyles.rejectBtn,
     onClick: () => handleAction(p.id, "rejected")
-  }, "거절"))))), !loading && tab === "approved" && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+  }, "거절"))))), !loading && tab === "reset" && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+    style: {
+      ...modal.countText,
+      marginBottom: "10px"
+    }
+  }, "PIN을 잊은 사람이 앱에서 보낸 요청이에요. 확인하면 새 PIN으로 다시 등록할 수 있어요. (휴가 기록은 그대로)"), resets.length === 0 && /*#__PURE__*/React.createElement("div", {
+    style: {
+      textAlign: "center",
+      color: "#aaa",
+      padding: "20px 0"
+    }
+  }, "PIN 재설정 요청이 없어요"), resets.map(p => {
+    const r = p.resetRequest || {};
+    const at = r.at ? new Date(r.at) : null;
+    const atText = at && !isNaN(at) ? `${at.getMonth() + 1}/${at.getDate()} ${pad2(at.getHours())}:${pad2(at.getMinutes())}` : "";
+    return /*#__PURE__*/React.createElement("div", {
+      key: p.id,
+      style: modal.card
+    }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+      style: modal.name
+    }, p.name), /*#__PURE__*/React.createElement("div", {
+      style: modal.typeRow
+    }, p.branch, " · ", p.id, atText ? " · " + atText : ""), /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: "12px",
+        fontWeight: 700,
+        color: r.sameDevice ? "#0F6E56" : "#e08a20",
+        marginTop: "2px"
+      }
+    }, r.sameDevice ? "📱 쓰던 폰에서 요청" : "🆕 새 폰에서 요청 (다시 등록 후 승인 필요)")), /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        gap: "8px"
+      }
+    }, /*#__PURE__*/React.createElement("button", {
+      style: adminStyles.approveBtn,
+      onClick: () => handleResetConfirm(p)
+    }, "확인"), /*#__PURE__*/React.createElement("button", {
+      style: adminStyles.rejectBtn,
+      onClick: () => handleResetReject(p)
+    }, "거절")));
+  })), !loading && tab === "approved" && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
     style: {
       ...modal.countText,
       marginBottom: "10px"
