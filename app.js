@@ -8599,7 +8599,8 @@ function FillStatusPanel({
   const [selectedDate, setSelectedDate] = useState(null);
   const [drafts, setDrafts] = useState({}); // { 날짜: { 줄키: 고른 값 } }
   const [savingDate, setSavingDate] = useState(null);
-  const [bigDate, setBigDate] = useState(null); // 🆕 "이 날 크게 보기" (캡처해서 문자로 보내기용)
+  const [bigDate, setBigDate] = useState(null);
+  const [showNightCarry, setShowNightCarry] = useState(false); // "전날 야간 충당" 줄 펼치기 // 🆕 "이 날 크게 보기" (캡처해서 문자로 보내기용)
   const [isWide, setIsWide] = useState(typeof window !== "undefined" && window.innerWidth >= 640);
   useEffect(() => {
     const onResize = () => setIsWide(window.innerWidth >= 640);
@@ -8942,7 +8943,8 @@ function FillStatusPanel({
     day.rows.forEach(r => {
       if (day.isFill(r.fill)) coveredBy[r.fill] = r.key;
     });
-    const groups = [["대기", "대기"], ["전일야간", "전날 야간 충당 (비번 이어서)"], ["S", "S교번"], ["휴충당", "휴충당"]];
+    // 대1·대2·대3·대4·대4~ → S1·S2… → 휴충당을 제목 없이 한 목록으로 이어서, 자동인 "전날 야간 충당"은 맨 아래
+    const groups = [["대기", ""], ["S", ""], ["휴충당", ""], ["전일야간", "전날 야간 충당 (비번 이어서)"]];
     const saving = savingDate === dateStr;
     return /*#__PURE__*/React.createElement("div", {
       key: dateStr,
@@ -9000,51 +9002,99 @@ function FillStatusPanel({
         borderRadius: "10px",
         padding: "6px 10px"
       }
-    }, day.needs.map((n, i) => {
-      const ok = !n.noNeed && coveredBy[n.dia] || n.rest;
-      const gray = n.noNeed && !n.rest;
-      const color = gray ? "#888" : ok ? "#1b3a5c" : "#c62828";
-      return /*#__PURE__*/React.createElement("div", {
-        key: i,
-        style: {
-          display: "flex",
-          alignItems: "center",
-          gap: "8px",
-          padding: "4px 0",
-          fontSize: "14px",
-          color
+    }, (() => {
+      // 위쪽은 휴가 신청내역만 (교번 숫자순). 단, 비번(예: 26~)을 전날 야간 충당자가 이어서 하느라
+      // 그 사람 원래 교번이 비면, 그 줄에 "오늘 채워야 할 교번"까지 붙여요: 26~ 이희수 (청휴) - 15d 조수진 (전일 26d 충당)
+      const rowByFill = {};
+      day.rows.forEach(r => {
+        if (day.isFill(r.fill)) rowByFill[r.fill] = r;
+      });
+      const vacancyOf = {};
+      day.needs.forEach(n => {
+        if (n.vacancy) vacancyOf[n.name] = n;
+      });
+      const usedVacancy = new Set();
+      const line = (key, dia, text, extra, state) => {
+        const color = state === "gray" ? "#888" : state === "ok" ? "#1b3a5c" : "#c62828";
+        return /*#__PURE__*/React.createElement("div", {
+          key,
+          style: {
+            display: "flex",
+            alignItems: "center",
+            gap: "8px",
+            padding: "4px 0",
+            fontSize: "14px",
+            color
+          }
+        }, /*#__PURE__*/React.createElement("span", {
+          style: {
+            fontWeight: 800,
+            minWidth: "40px",
+            color: state === "gray" ? "#888" : state === "ok" ? "#185FA5" : "#c62828",
+            whiteSpace: "nowrap"
+          }
+        }, dia || "-"), /*#__PURE__*/React.createElement("span", {
+          style: {
+            flex: 1,
+            minWidth: 0
+          }
+        }, text, extra && /*#__PURE__*/React.createElement("span", {
+          style: {
+            fontWeight: 700,
+            color: state === "ok" ? "#185FA5" : "#c62828"
+          }
+        }, " - ", extra)), /*#__PURE__*/React.createElement("span", {
+          style: {
+            fontSize: "12px",
+            fontWeight: 800,
+            color: state === "gray" ? "#888" : state === "ok" ? "#0F6E56" : "#c62828",
+            whiteSpace: "nowrap"
+          }
+        }, state === "gray" ? "又" : state === "ok" ? "✓" : "미충당"));
+      };
+      const out = [];
+      day.needs.forEach((n, i) => {
+        if (n.vacancy) return;
+        const fr = !n.noNeed ? rowByFill[n.dia] : null;
+        const vac = fr && fr.nightCarry ? vacancyOf[fr.emp.name] : null;
+        let state = n.noNeed && !n.rest ? "gray" : fr || n.rest ? "ok" : "miss";
+        let extra = null;
+        if (vac) {
+          usedVacancy.add(vac);
+          extra = `${vac.dia} ${vac.name} (전일 ${fr.carryFrom} 충당)`;
+          state = rowByFill[vac.dia] ? "ok" : "miss";
         }
-      }, /*#__PURE__*/React.createElement("span", {
-        style: {
-          fontWeight: 800,
-          minWidth: "40px",
-          color: gray ? "#888" : ok ? "#185FA5" : "#c62828"
-        }
-      }, n.dia || "-"), /*#__PURE__*/React.createElement("span", {
-        style: {
-          flex: 1,
-          minWidth: 0
-        }
-      }, n.name, " (", n.type, ")"), /*#__PURE__*/React.createElement("span", {
-        style: {
-          fontSize: "12px",
-          fontWeight: 800,
-          color: gray ? "#888" : ok ? "#0F6E56" : "#c62828"
-        }
-      }, gray ? "又" : ok ? "✓" : "미충당"));
-    })), groups.map(([g, title]) => {
+        out.push(line("n" + i, n.dia, `${n.name} (${n.type})`, extra, state));
+      });
+      // 비번 휴가 기록 없이 비게 된 교번이 있으면 맨 아래에
+      day.needs.forEach((n, i) => {
+        if (n.vacancy && !usedVacancy.has(n)) out.push(line("o" + i, n.dia, `${n.name} (${n.type} 충당)`, null, rowByFill[n.dia] ? "ok" : "miss"));
+      });
+      return out;
+    })()), groups.map(([g, title]) => {
       const list = day.rows.filter(r => r.group === g);
       if (!list.length) return null;
+      // "전날 야간 충당" 줄은 자동이라 평소엔 접어두고, 눌러서 펼쳐 봐요
+      const foldable = g === "전일야간";
+      const folded = foldable && !showNightCarry;
       return /*#__PURE__*/React.createElement("div", {
-        key: g
-      }, /*#__PURE__*/React.createElement("div", {
+        key: g,
+        style: g === "대기" ? {
+          marginTop: "12px"
+        } : undefined
+      }, title && /*#__PURE__*/React.createElement("div", {
         style: {
           fontSize: "12px",
           fontWeight: 800,
           color: "#888",
-          margin: "12px 0 2px"
-        }
-      }, title), list.map(r => {
+          margin: "12px 0 2px",
+          ...(foldable ? {
+            cursor: "pointer",
+            userSelect: "none"
+          } : {})
+        },
+        onClick: foldable ? () => setShowNightCarry(v => !v) : undefined
+      }, foldable ? `${folded ? "▶" : "▼"} ${title} ${list.length}명${folded ? " · 눌러서 보기" : ""}` : title), !folded && list.map(r => {
         let right;
         if (r.locked) {
           const txt = r.fill === "又" ? `又 · ${r.note || ""}` : r.fill === "대기휴무" ? `${r.note} · 대기휴무` : r.fill ? `${r.fill}${nameOfDia[r.fill] ? ` (${nameOfDia[r.fill]})` : ""}` : "-";
@@ -9138,7 +9188,8 @@ function FillStatusPanel({
     day.needs.forEach(n => {
       if (!nameOfDia[n.dia]) nameOfDia[n.dia] = `${n.name} ${n.type}`;
     });
-    const groups = [["대기", "대기"], ["전일야간", "전날 야간 충당 (비번 이어서)"], ["S", "S교번"], ["휴충당", "휴충당"]];
+    // 대1·대2·대3·대4·대4~ → S1·S2… → 휴충당을 제목 없이 한 목록으로 이어서, 자동인 "전날 야간 충당"은 맨 아래
+    const groups = [["대기", ""], ["S", ""], ["휴충당", ""], ["전일야간", "전날 야간 충당 (비번 이어서)"]];
     const big = {
       fontSize: "20px",
       fontWeight: 800,
@@ -9195,9 +9246,9 @@ function FillStatusPanel({
       return /*#__PURE__*/React.createElement("div", {
         key: g,
         style: {
-          marginTop: "14px"
+          marginTop: title || g === "대기" ? "14px" : 0
         }
-      }, /*#__PURE__*/React.createElement("div", {
+      }, title && /*#__PURE__*/React.createElement("div", {
         style: {
           fontSize: "14px",
           fontWeight: 800,
@@ -9456,7 +9507,7 @@ function HyuchungdangAdminPanel({
   const [daySlideTransition, setDaySlideTransition] = useState(false);
 
   // PC(넓은 화면)인지 감지 - 넓은 화면에서는 상세 팝업 바깥을 클릭해도 안 닫히게 하기 위함
-  const [isWideScreen, setIsWideScreen] = useState(typeof window !== "undefined" && window.innerWidth >= 640);
+const [isWideScreen, setIsWideScreen] = useState(typeof window !== "undefined" && window.innerWidth >= 640);
   useEffect(() => {
     const onResize = () => setIsWideScreen(window.innerWidth >= 640);
     window.addEventListener("resize", onResize);
@@ -9464,7 +9515,7 @@ function HyuchungdangAdminPanel({
   }, []);
 
   // 충당교번 드롭다운/지정 대상자 계산용 - 그 소속의 교번틀 코드 목록·직원 목록
-const teamKey = REVERSE_TEAM_MAP[branch];
+  const teamKey = REVERSE_TEAM_MAP[branch];
   const order = GYOBUN_ORDER[teamKey] || [];
   const branchEmployees = (employees || []).filter(e => e.branch === branch);
   const templateCodes = order.filter(c => branchEmployees.some(e => e.code === c));
