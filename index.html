@@ -64,6 +64,7 @@
     Timestamp,
     writeBatch,
     runTransaction,
+    deleteField,
   } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js";
 
   const firebaseConfig = {
@@ -703,6 +704,11 @@
         await setDoc(ref, { branch, month: ym, days: { [dateStr]: data }, updatedAt: serverTimestamp() }, { merge: true });
       }
     },
+    // 그 날짜 충당 기록만 지우기 (테스트 정리용)
+    async deleteDay(branch, dateStr) {
+      const ref = doc(db, FILL_COLLECTION, `${branch}_${dateStr.slice(0, 7)}`);
+      await updateDoc(ref, { [`days.${dateStr}`]: deleteField(), updatedAt: serverTimestamp() });
+    },
     async getConfig() {
       const snap = await getDoc(doc(db, FILL_COLLECTION, "_config"));
       return snap.exists() ? snap.data() : { published: false };
@@ -765,7 +771,7 @@
   window.dispatchEvent(new Event("firestore-ready"));
 </script>
 
-<script src="app.js?v=20261201fill3"></script>
+<script src="app.js?v=20261130fill8"></script>
 
 <script>
   if ("serviceWorker" in navigator) {
