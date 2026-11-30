@@ -1979,7 +1979,7 @@ function App() {
       style: {
         ...styles.button,
         marginTop: "10px"
-      },
+        },
       onClick: handleForgotPin
     }, "PIN을 잊으셨나요? 관리자에게 재설정 요청"));
   }
@@ -7546,7 +7546,7 @@ function LotteryApplyPanel({
     }, " · 응모완료(추첨 대기)"), entry.result === "당첨" && /*#__PURE__*/React.createElement("span", {
       style: {
         color: "#1caa5c"
-      }
+        }
     }, " · ✅당첨"), entry.result === "낙첨" && /*#__PURE__*/React.createElement("span", {
       style: {
         color: "#e02020"
@@ -8599,6 +8599,7 @@ function FillStatusPanel({
   const [selectedDate, setSelectedDate] = useState(null);
   const [drafts, setDrafts] = useState({}); // { 날짜: { 줄키: 고른 값 } }
   const [savingDate, setSavingDate] = useState(null);
+  const [bigDate, setBigDate] = useState(null); // 🆕 "이 날 크게 보기" (캡처해서 문자로 보내기용)
   const [isWide, setIsWide] = useState(typeof window !== "undefined" && window.innerWidth >= 640);
   useEffect(() => {
     const onResize = () => setIsWide(window.innerWidth >= 640);
@@ -8658,7 +8659,7 @@ function FillStatusPanel({
   };
 
   // 하루치 충당표 계산 (useDraft=true면 지금 고르는 중인 값까지 반영)
-  const buildDay = (dateStr, useDraft) => {
+  const buildDay = (dateStr, useDraft, noPrev) => {
     const draft = useDraft && drafts[dateStr] || {};
     const recs = sortRecordsForDisplay(vacs.filter(r => r.date === dateStr));
     const sCodes = S_CODE_MAP[branch] && S_CODE_MAP[branch][getDayType(dateStr, holidaySet)] || [];
@@ -8667,26 +8668,45 @@ function FillStatusPanel({
       vacByName[r.name] = r;
     });
     // 충당이 필요 없는 휴가 교번: 대기(대N·대N~), S교번(운휴), 미지정
-    const noNeed = d => !d || d === "미지정" || /^대\d+~?$/.test(d) || sCodes.includes(d);
+    // 휴N(쉬는 날)에 든 병가·공란 등도 비는 근무가 없으니 충당이 필요 없어요 (✓로 표시)
+    const isRestDia = d => /^휴/.test(d);
+    const noNeed = d => !d || d === "미지정" || /^대\d+~?$/.test(d) || sCodes.includes(d) || isRestDia(d);
+    // 충당하기 편하게 교번 숫자순: 1d 5d 9d … → 대1 대3 … → 1~ 22~ … → 대4~ → 휴 → 그 밖
+    const diaRank = d => {
+      const n = numOf(d);
+      if (/^\d+d?$/.test(d)) return [0, n];
+      if (/^대\d+$/.test(d)) return [1, n];
+      if (/^\d+~$/.test(d)) return [2, n];
+      if (/^대\d+~$/.test(d)) return [3, n];
+      if (/^휴/.test(d)) return [4, n];
+      return [5, n];
+    };
     const needs = recs.map(r => {
       const dia = String(r.dia || "").trim();
       return {
         dia,
         name: r.name,
         type: r.vacationType,
-        noNeed: noNeed(dia)
+        noNeed: noNeed(dia),
+        rest: isRestDia(dia)
       };
+    }).sort((a, b) => {
+      const ra = diaRank(a.dia),
+        rb = diaRank(b.dia);
+      return ra[0] - rb[0] || ra[1] - rb[1] || a.dia.localeCompare(b.dia);
     });
     const people = branchEmployees.map(e => ({
       emp: e,
       code: codeOn(e, dateStr)
     }));
     const saved = fillDays[dateStr] && fillDays[dateStr].rows || {};
-    const prevRows = fillDays[addDays(dateStr, -1)] && fillDays[addDays(dateStr, -1)].rows || {};
+    // 전날 누가 무엇을 충당했는지 - 저장 안 한 전날 선택(3열 화면에서 고르는 중인 값)까지 바로 반영해요
     const prevFillByName = {};
-    Object.values(prevRows).forEach(r => {
-      if (r && r.name) prevFillByName[r.name] = String(r.fill || "");
-    });
+    if (!noPrev) {
+      buildDay(addDays(dateStr, -1), useDraft, true).rows.forEach(r => {
+        if (r && r.emp && r.emp.name) prevFillByName[r.emp.name] = String(r.fill || "");
+      });
+    }
     const rows = [];
     people.filter(p => /^대\d+$/.test(p.code)).sort((a, b) => numOf(a.code) - numOf(b.code)).forEach(p => rows.push({
       ...p,
@@ -8923,8 +8943,9 @@ function FillStatusPanel({
         padding: "6px 10px"
       }
     }, day.needs.map((n, i) => {
-      const ok = !n.noNeed && coveredBy[n.dia];
-      const color = n.noNeed ? "#888" : ok ? "#1b3a5c" : "#c62828";
+      const ok = !n.noNeed && coveredBy[n.dia] || n.rest;
+      const gray = n.noNeed && !n.rest;
+      const color = gray ? "#888" : ok ? "#1b3a5c" : "#c62828";
       return /*#__PURE__*/React.createElement("div", {
         key: i,
         style: {
@@ -8939,7 +8960,7 @@ function FillStatusPanel({
         style: {
           fontWeight: 800,
           minWidth: "40px",
-          color: n.noNeed ? "#888" : ok ? "#185FA5" : "#c62828"
+          color: gray ? "#888" : ok ? "#185FA5" : "#c62828"
         }
       }, n.dia || "-"), /*#__PURE__*/React.createElement("span", {
         style: {
@@ -8950,9 +8971,9 @@ function FillStatusPanel({
         style: {
           fontSize: "12px",
           fontWeight: 800,
-          color: n.noNeed ? "#888" : ok ? "#0F6E56" : "#c62828"
+          color: gray ? "#888" : ok ? "#0F6E56" : "#c62828"
         }
-      }, n.noNeed ? "又" : ok ? "✓" : "미충당"));
+      }, gray ? "又" : ok ? "✓" : "미충당"));
     })), groups.map(([g, title]) => {
       const list = day.rows.filter(r => r.group === g);
       if (!list.length) return null;
@@ -9034,7 +9055,147 @@ function FillStatusPanel({
       },
       disabled: saving,
       onClick: () => handleSave(dateStr)
-    }, saving ? "저장 중..." : isDirty(dateStr) ? "저장 (교번앱에 반영) •" : "저장 (교번앱에 반영)")));
+    }, saving ? "저장 중..." : isDirty(dateStr) ? "저장 (교번앱에 반영) •" : "저장 (교번앱에 반영)"), /*#__PURE__*/React.createElement("button", {
+      style: {
+        ...styles.button,
+        marginTop: "8px"
+      },
+      onClick: () => setBigDate(dateStr)
+    }, "🔍 이 날 크게 보기 (캡처용)")));
+  };
+
+  // 🆕 이 날 크게 보기 - 충당 내역만 큼직하게 정리해서, 사진 찍어 문자로 보내기 좋게
+  const renderBigView = () => {
+    if (!bigDate) return null;
+    const day = buildDay(bigDate, true);
+    const nameOfDia = {};
+    day.needs.forEach(n => {
+      if (!nameOfDia[n.dia]) nameOfDia[n.dia] = `${n.name} ${n.type}`;
+    });
+    const groups = [["대기", "대기"], ["S", "S교번"], ["휴충당", "휴충당"]];
+    const big = {
+      fontSize: "20px",
+      fontWeight: 800,
+      color: "#1b3a5c"
+    };
+    const node = /*#__PURE__*/React.createElement("div", {
+      style: {
+        position: "fixed",
+        inset: 0,
+        zIndex: 400,
+        background: "#fff",
+        overflowY: "auto"
+      },
+      onClick: () => setBigDate(null)
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        maxWidth: "560px",
+        margin: "0 auto",
+        padding: "24px 20px 40px"
+      },
+      onClick: e => e.stopPropagation()
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        alignItems: "center",
+        gap: "10px",
+        borderBottom: "3px solid #1b3a5c",
+        paddingBottom: "10px",
+        marginBottom: "6px"
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        flex: 1,
+        fontSize: "26px",
+        fontWeight: 900,
+        color: dateHeaderColor(bigDate, holidaySet)
+      }
+    }, formatDateHeader(bigDate), " 충당"), /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: "14px",
+        fontWeight: 700,
+        color: "#888"
+      }
+    }, branch, "승무팀")), isDirty(bigDate) && /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: "13px",
+        color: "#c62828",
+        fontWeight: 700,
+        margin: "6px 0"
+      }
+    }, "⚠️ 아직 저장 전인 내용이 있어요"), groups.map(([g, title]) => {
+      const list = day.rows.filter(r => r.group === g);
+      if (!list.length) return null;
+      return /*#__PURE__*/React.createElement("div", {
+        key: g,
+        style: {
+          marginTop: "14px"
+        }
+      }, /*#__PURE__*/React.createElement("div", {
+        style: {
+          fontSize: "14px",
+          fontWeight: 800,
+          color: "#888",
+          marginBottom: "2px"
+        }
+      }, title), list.map(r => {
+        const isAssigned = day.isFill(r.fill);
+        const result = r.fill === "又" ? `휴가 (${r.note || ""})` : r.fill === "대기휴무" ? `대기휴무 (${r.note})` : isAssigned ? r.fill : r.fill === "대기" ? "대기" : "-";
+        return /*#__PURE__*/React.createElement("div", {
+          key: r.key,
+          style: {
+            display: "flex",
+            alignItems: "center",
+            gap: "12px",
+            padding: "10px 0",
+            borderTop: "1px solid #e5e5e5"
+          }
+        }, /*#__PURE__*/React.createElement("span", {
+          style: {
+            ...big,
+            width: "64px",
+            color: "#0C447C"
+          }
+        }, r.label), /*#__PURE__*/React.createElement("span", {
+          style: {
+            ...big,
+            flex: 1
+          }
+        }, r.emp.name), /*#__PURE__*/React.createElement("span", {
+          style: {
+            textAlign: "right"
+          }
+        }, /*#__PURE__*/React.createElement("span", {
+          style: {
+            ...big,
+            fontSize: isAssigned ? "24px" : "17px",
+            color: isAssigned ? "#c62828" : "#888"
+          }
+        }, isAssigned ? "→ " + result : result), isAssigned && nameOfDia[r.fill] && /*#__PURE__*/React.createElement("div", {
+          style: {
+            fontSize: "13px",
+            color: "#888"
+          }
+        }, nameOfDia[r.fill])));
+      }));
+    }), day.missing.length > 0 && /*#__PURE__*/React.createElement("div", {
+      style: {
+        marginTop: "16px",
+        padding: "10px 12px",
+        borderRadius: "10px",
+        background: "#FCEBEB",
+        color: "#A32D2D",
+        fontSize: "16px",
+        fontWeight: 800
+      }
+    }, "미충당: ", day.missing.join(", ")), /*#__PURE__*/React.createElement("button", {
+      style: {
+        ...styles.button,
+        marginTop: "24px"
+      },
+      onClick: () => setBigDate(null)
+    }, "닫기")));
+    return ReactDOM.createPortal(node, document.body);
   };
   const navBtn = (label, delta) => /*#__PURE__*/React.createElement("button", {
     style: {
@@ -9195,7 +9356,7 @@ function FillStatusPanel({
       padding: "10px 16px",
       lineHeight: 1.6
     }
-  }, "숫자 = 그날 휴가자 수 · 주황 \"신청\": 아직 충당 안 된 교번이 있어요 · 녹색 \"확정\": 모두 충당됐어요")), renderDetail());
+  }, "숫자 = 그날 휴가자 수 · 주황 \"신청\": 아직 충당 안 된 교번이 있어요 · 녹색 \"확정\": 모두 충당됐어요")), renderDetail(), renderBigView());
 }
 function HyuchungdangAdminPanel({
   branch,
