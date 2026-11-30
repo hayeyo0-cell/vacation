@@ -8681,7 +8681,7 @@ function FillStatusPanel({
       if (/^휴/.test(d)) return [4, n];
       return [5, n];
     };
-    const needs = recs.map(r => {
+    let needs = recs.map(r => {
       const dia = String(r.dia || "").trim();
       return {
         dia,
@@ -8738,6 +8738,19 @@ function FillStatusPanel({
       label: h.originalDia || "휴",
       hyuDia: String(h.substituteDia || "").trim()
     }));
+    // 🆕 충당1 - 전날 야간을 충당한 사람은 (대기가 아니어도) 오늘 그 비번(예: 22~)을 이어서 해요.
+    // 대기·S·휴충당 줄에 없는 사람(오늘 원래 교번이 14d 같은 일반 근무)도 "전날 야간 충당" 줄로 넣어요.
+    const inRows = new Set(rows.map(r => r.emp.name));
+    people.forEach(p => {
+      const pf = prevFillByName[p.emp.name];
+      if (!pf || inRows.has(p.emp.name) || vacByName[p.emp.name]) return;
+      if (isNightShiftCode(pf, branch) && !/^대/.test(pf)) rows.push({
+        ...p,
+        key: "야_" + p.emp.name,
+        group: "전일야간",
+        label: p.code || "-"
+      });
+    });
     rows.forEach(r => {
       const v = vacByName[r.emp.name];
       const pf = prevFillByName[r.emp.name] || "";
@@ -8752,6 +8765,8 @@ function FillStatusPanel({
         // 전날 야간(뒤에 ~ 짝이 있는 교번)을 충당했으면 오늘은 그 비번(예: 29~)을 이어서 해요
         r.locked = true;
         r.fill = nightDiaToOffDutyDia(pf);
+        r.nightCarry = true;
+        r.carryFrom = pf;
       } else if (r.off) {
         r.locked = true;
         if (pf && !["대기", "又", "대기휴무", ""].includes(pf) && !/^대/.test(pf)) {
@@ -8765,6 +8780,27 @@ function FillStatusPanel({
         const sv = saved[r.key] && saved[r.key].name === r.emp.name ? saved[r.key].fill : "대기";
         r.fill = draft[r.key] !== undefined ? draft[r.key] : sv || "대기";
       }
+    });
+    // 🆕 충당2 - 충당1 사람의 오늘 원래 교번(예: 14d)이 비니까, 그 교번도 채워야 할 목록에 넣어요
+    // (원래 교번이 대기·대기비번·~비번·휴·S면 비는 근무가 없어서 넣지 않아요)
+    rows.forEach(r => {
+      if (!r.nightCarry) return;
+      const c = String(r.code || "").trim();
+      if (!c || /^대/.test(c) || /~$/.test(c) || isRestDia(c) || sCodes.includes(c)) return;
+      if (needs.some(n => n.dia === c)) return;
+      needs.push({
+        dia: c,
+        name: r.emp.name,
+        type: `전일 ${r.carryFrom} 야간`,
+        noNeed: false,
+        rest: false,
+        vacancy: true
+      });
+    });
+    needs = needs.sort((a, b) => {
+      const ra = diaRank(a.dia),
+        rb = diaRank(b.dia);
+      return ra[0] - rb[0] || ra[1] - rb[1] || a.dia.localeCompare(b.dia);
     });
     const isFill = f => f && !["대기", "又", "대기휴무"].includes(f);
     const covered = new Set(rows.map(r => r.fill).filter(isFill));
@@ -8890,8 +8926,8 @@ function FillStatusPanel({
     textAlign: "center",
     padding: "3px 0",
     borderRadius: "6px",
-    background: group === "S" ? "#EEEDFE" : group === "휴충당" ? "#E1F5EE" : "#E6F1FB",
-    color: group === "S" ? "#3C3489" : group === "휴충당" ? "#085041" : "#0C447C"
+    background: group === "S" ? "#EEEDFE" : group === "휴충당" ? "#E1F5EE" : group === "전일야간" ? "#FAEEDA" : "#E6F1FB",
+    color: group === "S" ? "#3C3489" : group === "휴충당" ? "#085041" : group === "전일야간" ? "#633806" : "#0C447C"
   });
 
   // 하루치 칸 (휴대폰은 이것 하나, PC는 전날·당일·다음날 3개)
@@ -8906,7 +8942,7 @@ function FillStatusPanel({
     day.rows.forEach(r => {
       if (day.isFill(r.fill)) coveredBy[r.fill] = r.key;
     });
-    const groups = [["대기", "대기"], ["S", "S교번"], ["휴충당", "휴충당"]];
+    const groups = [["대기", "대기"], ["전일야간", "전날 야간 충당 (비번 이어서)"], ["S", "S교번"], ["휴충당", "휴충당"]];
     const saving = savingDate === dateStr;
     return /*#__PURE__*/React.createElement("div", {
       key: dateStr,
@@ -9102,7 +9138,7 @@ function FillStatusPanel({
     day.needs.forEach(n => {
       if (!nameOfDia[n.dia]) nameOfDia[n.dia] = `${n.name} ${n.type}`;
     });
-    const groups = [["대기", "대기"], ["S", "S교번"], ["휴충당", "휴충당"]];
+    const groups = [["대기", "대기"], ["전일야간", "전날 야간 충당 (비번 이어서)"], ["S", "S교번"], ["휴충당", "휴충당"]];
     const big = {
       fontSize: "20px",
       fontWeight: 800,
@@ -9428,7 +9464,7 @@ function HyuchungdangAdminPanel({
   }, []);
 
   // 충당교번 드롭다운/지정 대상자 계산용 - 그 소속의 교번틀 코드 목록·직원 목록
-  const teamKey = REVERSE_TEAM_MAP[branch];
+const teamKey = REVERSE_TEAM_MAP[branch];
   const order = GYOBUN_ORDER[teamKey] || [];
   const branchEmployees = (employees || []).filter(e => e.branch === branch);
   const templateCodes = order.filter(c => branchEmployees.some(e => e.code === c));
