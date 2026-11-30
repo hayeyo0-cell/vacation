@@ -2825,22 +2825,34 @@ function findNightPair(record) {
 // branch: "경산"
 // 참고: 오늘/전날의 요일(평일·토요일·휴일)은 각 날짜별로 실제 계산해서 정원표를 조회하기 때문에,
 // 평일→토요일, 토요일→휴일, 휴일→평일 등 요일이 바뀌는 경계에서도 별도 분기 없이 자동으로 맞게 처리돼요.
-// 야간대기 교번 - 보장인원 포함 야간휴가를 이 대기가 충당하면 그 사람이 다음날 그대로 비번(대4~)으로 넘어가서
+// 야간대기 교번 - 보장인원 포함 야간휴가를 이 대기가 충당하면 그 사람이 다음날 그대로 대기비번(대N~)으로 넘어가서
 // 다음날 따로 충당할 자리가 안 생겨요 → 그래서 다음날 휴가 +1이 가능한 거예요.
-const NIGHT_STANDBY_CODES = {
+// 번호를 고정하지 않고 교번틀에서 자동으로 찾아요: 대기비번(대N~)이 있는 대기 = 야간대기,
+// 없으면 대기 중 가장 뒷번호. (교번틀을 못 읽었을 때만 아래 기본값을 써요)
+const NIGHT_STANDBY_FALLBACK_ = {
   경산: ["대4"]
 };
+function getNightStandbyCodes_(branch) {
+  const teamKey = REVERSE_TEAM_MAP[branch];
+  const order = (GYOBUN_ORDER[teamKey] || []).map(c => String(c).trim());
+  const standby = order.filter(c => /^대\d+$/.test(c));
+  if (!standby.length) return NIGHT_STANDBY_FALLBACK_[branch] || [];
+  const withOff = standby.filter(c => order.includes(c + "~"));
+  if (withOff.length) return withOff;
+  const last = standby.reduce((a, c) => parseInt(c.slice(1), 10) > parseInt(a.slice(1), 10) ? c : a, standby[0]);
+  return [last];
+}
 // 전날 야간대기가 병가·청휴 등 "보장인원 미포함" 휴가로 빠졌는지 - 그날 야간휴가는 주간대기가 충당해야 해서
 // 다음날 그 주간대기 자리를 또 충당해야 하니, 다음날 +1을 열지 않아요.
 function nightStandbyAbsent_(branch, prevDayActiveRecords) {
-  const codes = NIGHT_STANDBY_CODES[branch] || [];
+  const codes = getNightStandbyCodes_(branch);
   if (!codes.length) return false;
   return (prevDayActiveRecords || []).some(r => codes.includes(String(r.dia || "").trim()) && !isCapacityType(r.vacationType));
 }
 function gyeongsanCapacity(branch, dateStr, activeRecords, holidaySet, prevDayActiveRecords) {
   const table = GUARANTEE_BY_BRANCH[branch] || GUARANTEE_BY_BRANCH["경산"];
   let base = table[getDayType(dateStr, holidaySet)];
-  // 전날 야간대기(대4)가 보장인원 미포함 휴가로 빠졌으면 다음날 +1 없음
+  // 전날 야간대기(대4 등)가 보장인원 미포함 휴가로 빠졌으면 다음날 +1 없음
   if (nightStandbyAbsent_(branch, prevDayActiveRecords)) return base;
   // 엄격 검증: 비번 +1은 "보장인원에 실제로 자리를 차지하는" 비번일 때만 적용해요.
   // - 오늘: 보장인원 포함 종류이면서 비번인 기록 (DIA가 "25~"처럼 "~"로 끝나거나 "비번" 표기, 또는 연차비/분지비/장재비 같은 야간 짝 종류)
