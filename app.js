@@ -2025,7 +2025,7 @@ function weekdayShort(dateStr) {
 function formatDateHeader(dateStr) {
   const d = new Date(dateStr + "T00:00:00");
   return `${dateStr} ${WEEKDAYS[d.getDay()]}요일`;
-}
+  }
 
 // Firestore Timestamp 객체든, 캐시/저장을 거치면서 일반 객체({seconds, nanoseconds})로 바뀐 것이든,
 // 문자열/Date든 상관없이 안전하게 밀리초 값으로 변환해요. 하나라도 형태가 안 맞으면 못 구해서
@@ -3795,7 +3795,7 @@ function MainScreen({
       setAdjacentRecords({
         prev: [],
         next: []
-      });
+        });
       return;
     }
     const selectedMonth = selectedDate.slice(0, 7);
@@ -5698,7 +5698,7 @@ function MainScreen({
           display: "flex",
           gap: "2px",
           alignItems: "center"
-          }
+        }
       }, /*#__PURE__*/React.createElement("input", {
         type: "number",
         value: priorityInput,
@@ -7664,7 +7664,7 @@ function LotteryApplyPanel({
         [date]: {
           ...prev[date],
           nextDia: e.target.value
-          }
+        }
       }))
     }, /*#__PURE__*/React.createElement("option", {
       value: ""
@@ -7703,7 +7703,7 @@ function LotteryApplyPanel({
     style: {
       fontWeight: 700,
       color: en.result === "당첨" ? "#1caa5c" : en.result === "낙첨" ? "#e02020" : "#888"
-    }
+      }
   }, en.result))))), /*#__PURE__*/React.createElement("button", {
     style: modal.closeBtn,
     onClick: onClose
@@ -8383,6 +8383,59 @@ function LotteryAdminPanel({
 /* 비슷한 디자인)로 신청자 표를 보여주고, "+ 휴충당 지정"으로 대신기록과 같은 형태의      */
 /* 폼(이름+충당교번 선택)으로 신청자 없이도 직접 등록할 수 있어요.                        */
 /* ------------------------------------------------------------------ */
+// 🆕 충당 푸시 알림 - 충당표를 저장(또는 지우기)하면, 교번이 바뀐 사람 폰으로 알림을 보내요 (오늘 이후 날짜만)
+// 실제 발송은 Apps Script("교번 푸시")가 해요. 교번앱에서 "🔔 폰 알림 받기"를 켠 사람만 받아요.
+const FILL_PUSH_URL = "https://script.google.com/macros/s/AKfycbwG7-PnBCDV15x9JZTImLQrQ-WshSDmvXwVqY1jEXnpYbiKpWevYovmLmzJMySgPlMK/exec";
+const FILL_PUSH_SECRET = "f46b328f1298f223538fa19a";
+function sendFillPush_(branch, dateStr, oldRows, newRows) {
+  try {
+    if (branch !== "경산" || !FILL_PUSH_URL || dateStr < todayStr()) return;
+    const real = f => !!f && !["대기", "대기휴무", "又", ""].includes(String(f).trim());
+    const byName = rows => {
+      const m = {};
+      Object.values(rows || {}).forEach(r => {
+        if (r && r.name) m[r.name] = r;
+      });
+      return m;
+    };
+    const o = byName(oldRows),
+      n = byName(newRows);
+    const d = new Date(dateStr + "T00:00:00");
+    const when = `${d.getMonth() + 1}/${d.getDate()} (${WEEKDAYS[d.getDay()]})`;
+    const items = [];
+    new Set([...Object.keys(o), ...Object.keys(n)]).forEach(name => {
+      const of = o[name] ? String(o[name].fill || "").trim() : "";
+      const nf = n[name] ? String(n[name].fill || "").trim() : "";
+      if (of === nf) return;
+      if (real(nf)) items.push({
+        name,
+        team: "ks",
+        title: "📢 충당 교번이 지정됐어요",
+        body: `${when} ${(n[name].label || "").trim()} → ${nf}`.replace(/\s+/g, " ")
+      });else if (real(of)) items.push({
+        name,
+        team: "ks",
+        title: "📢 충당이 취소됐어요",
+        body: `${when} ${of} 충당 취소 → 원래 교번`
+      });
+    });
+    if (!items.length) return;
+    fetch(FILL_PUSH_URL, {
+      method: "POST",
+      mode: "no-cors",
+      headers: {
+        "Content-Type": "text/plain;charset=utf-8"
+      },
+      body: JSON.stringify({
+        secret: FILL_PUSH_SECRET,
+        items
+      })
+    }).catch(err => console.warn("충당 푸시 보내기 실패:", err));
+  } catch (err) {
+    console.warn("충당 푸시 준비 실패:", err);
+  }
+}
+
 // 🆕 PC용 떠있는 창 - 휴가확인 창과 같은 방식 (위쪽 ⋯⋯⋯를 잡고 끌어서 이동, 아래 모서리로 높이 조절)
 // 리렌더 없이 DOM을 직접 움직여서 부드럽게, 놓는 순간에만 위치를 저장해요.
 function useFloatingWindow_() {
@@ -8852,7 +8905,9 @@ function FillStatusPanel({
       savedBy: currentUser.name
     };
     setSavingDate(dateStr);
+    const oldRows = fillDays[dateStr] && fillDays[dateStr].rows || {};
     window.FillAPI.saveDay(branch, dateStr, data).then(() => {
+      sendFillPush_(branch, dateStr, oldRows, rowsOut);
       setFillDays(prev => ({
         ...prev,
         [dateStr]: data
@@ -8871,7 +8926,9 @@ function FillStatusPanel({
   const canClearFill = isSuperAdminUser(currentUser) && !!(window.FillAPI && window.FillAPI.deleteDay);
   const handleClearDay = dateStr => {
     if (!confirm(`${dateStr} 충당 기록을 지울까요?\n(휴가·휴충당 기록은 그대로예요. 충당 지정만 지워져요)`)) return;
+    const oldRows = fillDays[dateStr] && fillDays[dateStr].rows || {};
     window.FillAPI.deleteDay(branch, dateStr).then(() => {
+      sendFillPush_(branch, dateStr, oldRows, {});
       setFillDays(prev => {
         const n = {
           ...prev
@@ -9507,6 +9564,7 @@ function HyuchungdangAdminPanel({
   const dayGridRef = useRef(null);
   const [daySlideX, setDaySlideX] = useState(0);
   const [daySlideTransition, setDaySlideTransition] = useState(false);
+
   // PC(넓은 화면)인지 감지 - 넓은 화면에서는 상세 팝업 바깥을 클릭해도 안 닫히게 하기 위함
   const [isWideScreen, setIsWideScreen] = useState(typeof window !== "undefined" && window.innerWidth >= 640);
   useEffect(() => {
