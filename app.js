@@ -5698,7 +5698,7 @@ function MainScreen({
           display: "flex",
           gap: "2px",
           alignItems: "center"
-        }
+          }
       }, /*#__PURE__*/React.createElement("input", {
         type: "number",
         value: priorityInput,
@@ -7664,7 +7664,7 @@ function LotteryApplyPanel({
         [date]: {
           ...prev[date],
           nextDia: e.target.value
-        }
+          }
       }))
     }, /*#__PURE__*/React.createElement("option", {
       value: ""
@@ -8943,8 +8943,8 @@ function FillStatusPanel({
     day.rows.forEach(r => {
       if (day.isFill(r.fill)) coveredBy[r.fill] = r.key;
     });
-    // 대1·대2·대3·대4·대4~ → S1·S2… → 휴충당을 제목 없이 한 목록으로 이어서, 자동인 "전날 야간 충당"은 맨 아래
-    const groups = [["대기", ""], ["S", ""], ["휴충당", ""], ["전일야간", "전날 야간 충당 (비번 이어서)"]];
+    // 대1·대2·대3·대4·대4~ → S1·S2… → 휴충당을 제목 없이 한 목록으로 (전날 야간 충당은 위쪽 비번 줄에 적어요)
+    const groups = [["대기", ""], ["S", ""], ["휴충당", ""]];
     const saving = savingDate === dateStr;
     return /*#__PURE__*/React.createElement("div", {
       key: dateStr,
@@ -9059,9 +9059,11 @@ function FillStatusPanel({
         const vac = fr && fr.nightCarry ? vacancyOf[fr.emp.name] : null;
         let state = n.noNeed && !n.rest ? "gray" : fr || n.rest ? "ok" : "miss";
         let extra = null;
+        // 비번을 전날 야간 충당자가 이어서 하면 누가 하는지 적어요 (대4~·휴·일반 교번 모두)
+        if (fr && fr.nightCarry) extra = `${fr.label} ${fr.emp.name} (전일 ${fr.carryFrom} 충당)`;
         if (vac) {
           usedVacancy.add(vac);
-          extra = `${vac.dia} ${vac.name} (전일 ${fr.carryFrom} 충당)`;
+          // 그 사람 원래 교번(예: 15d)이 비면, 그걸 채워야 ✓
           state = rowByFill[vac.dia] ? "ok" : "miss";
         }
         out.push(line("n" + i, n.dia, `${n.name} (${n.type})`, extra, state));
@@ -9505,9 +9507,8 @@ function HyuchungdangAdminPanel({
   const dayGridRef = useRef(null);
   const [daySlideX, setDaySlideX] = useState(0);
   const [daySlideTransition, setDaySlideTransition] = useState(false);
-
   // PC(넓은 화면)인지 감지 - 넓은 화면에서는 상세 팝업 바깥을 클릭해도 안 닫히게 하기 위함
-const [isWideScreen, setIsWideScreen] = useState(typeof window !== "undefined" && window.innerWidth >= 640);
+  const [isWideScreen, setIsWideScreen] = useState(typeof window !== "undefined" && window.innerWidth >= 640);
   useEffect(() => {
     const onResize = () => setIsWideScreen(window.innerWidth >= 640);
     window.addEventListener("resize", onResize);
