@@ -1923,7 +1923,7 @@ function App() {
   if (step === "resetRequested") {
     return /*#__PURE__*/React.createElement("div", {
       style: styles.screen
-      }, /*#__PURE__*/React.createElement("div", {
+    }, /*#__PURE__*/React.createElement("div", {
       style: styles.title
     }, "PIN 재설정을 요청했어요 ⏳"), /*#__PURE__*/React.createElement("div", {
       style: styles.subText
@@ -8383,9 +8383,204 @@ function LotteryAdminPanel({
 /* 비슷한 디자인)로 신청자 표를 보여주고, "+ 휴충당 지정"으로 대신기록과 같은 형태의      */
 /* 폼(이름+충당교번 선택)으로 신청자 없이도 직접 등록할 수 있어요.                        */
 /* ------------------------------------------------------------------ */
+// 🆕 PC용 떠있는 창 - 휴가확인 창과 같은 방식 (위쪽 ⋯⋯⋯를 잡고 끌어서 이동, 아래 모서리로 높이 조절)
+// 리렌더 없이 DOM을 직접 움직여서 부드럽게, 놓는 순간에만 위치를 저장해요.
+function useFloatingWindow_() {
+  const [pos, setPos] = useState({
+    x: 0,
+    y: 0
+  });
+  const [heightOverride, setHeightOverride] = useState(null);
+  const sheetRef = useRef(null);
+  const posRef = useRef(pos);
+  posRef.current = pos;
+  const dragRef = useRef({
+    dragging: false,
+    startX: 0,
+    startY: 0,
+    baseX: 0,
+    baseY: 0
+  });
+  const resizeRef = useRef({
+    resizing: false,
+    startY: 0,
+    startH: 0
+  });
+  const onDragStart = e => {
+    dragRef.current = {
+      dragging: true,
+      startX: e.clientX,
+      startY: e.clientY,
+      baseX: posRef.current.x,
+      baseY: posRef.current.y
+    };
+  };
+  const onResizeStart = e => {
+    e.stopPropagation();
+    const rect = sheetRef.current ? sheetRef.current.getBoundingClientRect() : null;
+    resizeRef.current = {
+      resizing: true,
+      startY: e.clientY,
+      startH: rect ? rect.height : 600
+    };
+  };
+  useEffect(() => {
+    let rafId = null;
+    let pending = null;
+    const apply = () => {
+      rafId = null;
+      const e = pending;
+      if (!e || !sheetRef.current) return;
+      const d = dragRef.current;
+      if (d.dragging) sheetRef.current.style.transform = `translate(calc(-50% + ${d.baseX + (e.clientX - d.startX)}px), ${d.baseY + (e.clientY - d.startY)}px)`;
+      const r = resizeRef.current;
+      if (r.resizing) sheetRef.current.style.height = `${Math.max(300, r.startH + (e.clientY - r.startY))}px`;
+    };
+    const onMove = e => {
+      if (!dragRef.current.dragging && !resizeRef.current.resizing) return;
+      pending = e;
+      if (rafId == null) rafId = requestAnimationFrame(apply);
+    };
+    const onUp = e => {
+      const d = dragRef.current;
+      if (d.dragging) {
+        d.dragging = false;
+        setPos({
+          x: d.baseX + (e.clientX - d.startX),
+          y: d.baseY + (e.clientY - d.startY)
+        });
+      }
+      const r = resizeRef.current;
+      if (r.resizing) {
+        r.resizing = false;
+        setHeightOverride(Math.max(300, r.startH + (e.clientY - r.startY)));
+      }
+      if (rafId != null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      if (rafId != null) cancelAnimationFrame(rafId);
+    };
+  }, []);
+  const reset = () => {
+    setPos({
+      x: 0,
+      y: 0
+    });
+    setHeightOverride(null);
+  };
+  return {
+    sheetRef,
+    pos,
+    heightOverride,
+    onDragStart,
+    onResizeStart,
+    reset
+  };
+}
+// 떠있는 창 틀 (PC) - 내용(children)만 넣으면 휴가확인 창과 같은 모양으로 감싸줘요
+function renderFloatingWindow_(win, width, onClose, children, headerExtra) {
+  const node = /*#__PURE__*/React.createElement("div", {
+    style: {
+      ...modal.overlay,
+      zIndex: 200
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    ref: win.sheetRef,
+    style: {
+      ...modal.sheet,
+      position: "fixed",
+      left: "50%",
+      top: "3vh",
+      transform: `translate(calc(-50% + ${win.pos.x}px), ${win.pos.y}px)`,
+      margin: 0,
+      maxWidth: "none",
+      maxHeight: "none",
+      width: `min(${width}px, 98vw)`,
+      height: win.heightOverride != null ? `${win.heightOverride}px` : "94vh",
+      padding: 0,
+      overflow: "hidden"
+    },
+    onClick: e => e.stopPropagation()
+  }, /*#__PURE__*/React.createElement("button", {
+    onClick: onClose,
+    style: {
+      position: "absolute",
+      top: "8px",
+      right: "10px",
+      border: "none",
+      background: "transparent",
+      color: "#999",
+      fontSize: "20px",
+      lineHeight: 1,
+      cursor: "pointer",
+      padding: "4px 6px",
+      zIndex: 2
+    },
+    title: "닫기"
+  }, "✕"), /*#__PURE__*/React.createElement("div", {
+    style: {
+      width: "100%",
+      height: "100%",
+      display: "flex",
+      flexDirection: "column",
+      padding: "20px",
+      boxSizing: "border-box",
+      overflow: "hidden"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    onMouseDown: win.onDragStart,
+    style: {
+      cursor: "grab",
+      padding: "6px 0",
+      marginBottom: "8px",
+      textAlign: "center",
+      color: "#ccc",
+      fontSize: "16px",
+      userSelect: "none",
+      flexShrink: 0
+    },
+    title: "드래그해서 창 옮기기"
+  }, "⋯⋯⋯"), headerExtra || null, /*#__PURE__*/React.createElement("div", {
+    style: {
+      flex: "1 1 auto",
+      minHeight: 0,
+      display: "flex",
+      flexDirection: "column"
+    }
+  }, children)), /*#__PURE__*/React.createElement("div", {
+    onMouseDown: win.onResizeStart,
+    style: {
+      position: "absolute",
+      left: 0,
+      right: 0,
+      bottom: 0,
+      height: "10px",
+      cursor: "ns-resize"
+    },
+    title: "아래로 드래그해서 높이 조절"
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      width: "36px",
+      height: "4px",
+      borderRadius: "2px",
+      background: "#ccc",
+      margin: "3px auto 0"
+    }
+  }))));
+  return ReactDOM.createPortal(node, document.body);
+}
+
 // 🆕 충당 현황 (운용) - 그날 휴가자 교번을 대기·S교번·휴충당 중 누가 충당하는지 지정해요.
 // 저장하면 fill_assignments/{소속}_{YYYY-MM} 문서의 days[날짜]에 들어가고, 교번앱이 읽어서 충당자 교번을 바꿔요.
-// 화면 순서: 대1·대2·대3·대4 → 대4~(야간비번) → S교번(토·휴일, 있을 때만) → 휴충당
+// 화면 순서: 대1·대2·대3·대4 → 대4~(야간비번) → S교번(토·휴일, 있을 때만) → 휴충당(확정된 사람만)
+// PC에서는 휴가확인 창처럼 전날·당일·다음날 3열, 휴대폰은 하루씩 (좌우로 밀어서 넘기기)
 function FillStatusPanel({
   branch,
   employees,
@@ -8402,8 +8597,15 @@ function FillStatusPanel({
   const [fillDays, setFillDays] = useState({});
   const [loading, setLoading] = useState(true);
   const [selectedDate, setSelectedDate] = useState(null);
-  const [draft, setDraft] = useState({});
-  const [saving, setSaving] = useState(false);
+  const [drafts, setDrafts] = useState({}); // { 날짜: { 줄키: 고른 값 } }
+  const [savingDate, setSavingDate] = useState(null);
+  const [isWide, setIsWide] = useState(typeof window !== "undefined" && window.innerWidth >= 640);
+  useEffect(() => {
+    const onResize = () => setIsWide(window.innerWidth >= 640);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  const win = useFloatingWindow_();
   const teamKey = REVERSE_TEAM_MAP[branch];
   const order = GYOBUN_ORDER[teamKey] || [];
   const branchEmployees = (employees || []).filter(e => e.branch === branch);
@@ -8419,12 +8621,14 @@ function FillStatusPanel({
     const first = `${ym}-01`;
     const last = `${ym}-${pad2(new Date(y, m + 1, 0).getDate())}`;
     const prevDay = addDays(first, -1);
-    waitForFirestore().then(() => Promise.all([VacFacade.getByRange(prevDay, last, branch), window.HyuchungdangAPI.listAllForBranch(branch), window.FillAPI.getMonth(branch, ym), window.FillAPI.getMonth(branch, prevDay.slice(0, 7))])).then(([v, h, cur, prev]) => {
+    const nextDay = addDays(last, 1);
+    waitForFirestore().then(() => Promise.all([VacFacade.getByRange(prevDay, nextDay, branch), window.HyuchungdangAPI.listAllForBranch(branch), window.FillAPI.getMonth(branch, prevDay.slice(0, 7)), window.FillAPI.getMonth(branch, ym), window.FillAPI.getMonth(branch, nextDay.slice(0, 7))])).then(([v, h, prev, cur, next]) => {
       setVacs((v || []).filter(r => r.branch === branch && r.status !== "취소됨"));
-      // 확정된 휴충당 (지난 날짜는 휴충당 현황처럼 확인자가 없어도 확정으로 봐요 - 지난 날 확인·테스트용)
-      setHyus((h || []).filter(r => r.status === "신청중" && (r.confirmedBy && r.substituteDia || r.date < todayKey)));
+      // 휴충당은 확인까지 끝난(확정) 사람만 - 그래야 실제 충당 내역이 돼요
+      setHyus((h || []).filter(r => r.status === "신청중" && r.confirmedBy && r.substituteDia));
       setFillDays({
         ...(prev || {}),
+        ...(next || {}),
         ...(cur || {})
       });
     }).catch(err => alert("불러오기 실패: " + (err && err.message ? err.message : err))).finally(() => setLoading(false));
@@ -8443,7 +8647,6 @@ function FillStatusPanel({
       m = 0;
       y += 1;
     }
-    setSelectedDate(null);
     setViewYear(y);
     setViewMonth(m);
   };
@@ -8456,7 +8659,8 @@ function FillStatusPanel({
 
   // 하루치 충당표 계산 (useDraft=true면 지금 고르는 중인 값까지 반영)
   const buildDay = (dateStr, useDraft) => {
-    const recs = vacs.filter(r => r.date === dateStr);
+    const draft = useDraft && drafts[dateStr] || {};
+    const recs = sortRecordsForDisplay(vacs.filter(r => r.date === dateStr));
     const sCodes = S_CODE_MAP[branch] && S_CODE_MAP[branch][getDayType(dateStr, holidaySet)] || [];
     const vacByName = {};
     recs.forEach(r => {
@@ -8525,21 +8729,21 @@ function FillStatusPanel({
         r.locked = true;
         r.fill = r.hyuDia;
       } else if (pf && isNightShiftCode(pf, branch) && !/^대/.test(pf)) {
-        // 전날 야간을 충당했으면 오늘은 그 비번(예: 29~)을 이어서 해요
+        // 전날 야간(뒤에 ~ 짝이 있는 교번)을 충당했으면 오늘은 그 비번(예: 29~)을 이어서 해요
         r.locked = true;
         r.fill = nightDiaToOffDutyDia(pf);
       } else if (r.off) {
         r.locked = true;
         if (pf && !["대기", "又", "대기휴무", ""].includes(pf) && !/^대/.test(pf)) {
+          // 야간대기가 전날 주간을 충당했을 때만 "전일 16d 충당 · 대기휴무"
           r.fill = "대기휴무";
           r.note = `전일 ${pf} 충당`;
         } else {
-          // 야간대기가 전날 충당이 없었거나 야간을 충당한 게 아니면 따로 표시할 게 없어요
           r.fill = "";
         }
       } else {
         const sv = saved[r.key] && saved[r.key].name === r.emp.name ? saved[r.key].fill : "대기";
-        r.fill = useDraft && draft[r.key] !== undefined ? draft[r.key] : sv || "대기";
+        r.fill = draft[r.key] !== undefined ? draft[r.key] : sv || "대기";
       }
     });
     const isFill = f => f && !["대기", "又", "대기휴무"].includes(f);
@@ -8552,12 +8756,15 @@ function FillStatusPanel({
       rows,
       needDias,
       missing,
+      covered,
       isFill,
       done: recs.length > 0 && missing.length === 0
     };
   };
-  const handleSave = () => {
-    const day = buildDay(selectedDate, true);
+  const isDirty = dateStr => !!(drafts[dateStr] && Object.keys(drafts[dateStr]).length);
+  const anyDirty = () => Object.keys(drafts).some(isDirty);
+  const handleSave = dateStr => {
+    const day = buildDay(dateStr, true);
     const picked = day.rows.filter(r => !r.locked && day.isFill(r.fill)).map(r => r.fill);
     const dup = picked.find((f, i) => picked.indexOf(f) !== i);
     if (dup) {
@@ -8587,37 +8794,52 @@ function FillStatusPanel({
       savedAt: new Date().toISOString(),
       savedBy: currentUser.name
     };
-    setSaving(true);
-    window.FillAPI.saveDay(branch, selectedDate, data).then(() => {
+    setSavingDate(dateStr);
+    window.FillAPI.saveDay(branch, dateStr, data).then(() => {
       setFillDays(prev => ({
         ...prev,
-        [selectedDate]: data
+        [dateStr]: data
       }));
-      setDraft({});
-      alert(day.missing.length ? `저장했어요.\n아직 충당 안 된 교번: ${day.missing.join(", ")}` : "저장했어요. 모두 충당됐어요 ✅");
-    }).catch(err => alert("저장 실패: " + (err && err.message ? err.message : err))).finally(() => setSaving(false));
+      setDrafts(prev => {
+        const n = {
+          ...prev
+        };
+        delete n[dateStr];
+        return n;
+      });
+      alert(day.missing.length ? `${dateStr} 저장했어요.\n아직 충당 안 된 교번: ${day.missing.join(", ")}` : `${dateStr} 저장했어요. 모두 충당됐어요 ✅`);
+    }).catch(err => alert("저장 실패: " + (err && err.message ? err.message : err))).finally(() => setSavingDate(null));
   };
-  const openDate = k => {
-    setDraft({});
-    setSelectedDate(k);
+  const closeDetail = () => {
+    if (anyDirty() && !confirm("저장하지 않은 변경이 있어요. 닫을까요?")) return;
+    setDrafts({});
+    setSelectedDate(null);
+    win.reset();
   };
   const moveDate = delta => {
     if (!selectedDate) return;
     const k = addDays(selectedDate, delta);
     const y = parseInt(k.slice(0, 4), 10);
     const m = parseInt(k.slice(5, 7), 10) - 1;
-    setDraft({});
     if (y !== viewYear || m !== viewMonth) {
+      if (anyDirty() && !confirm("저장하지 않은 변경이 있어요. 다른 달로 넘어갈까요?")) return;
+      setDrafts({});
       setViewYear(y);
       setViewMonth(m);
     }
     setSelectedDate(k);
   };
-  const firstDow = new Date(viewYear, viewMonth, 1).getDay();
-  const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
-  const cells = [...Array(firstDow).fill(null), ...Array.from({
-    length: daysInMonth
-  }, (_, i) => i + 1)];
+  // 휴대폰 - 좌우로 밀어서 하루씩 넘기기
+  const touchX = useRef(null);
+  const onTouchStart = e => {
+    touchX.current = e.touches[0].clientX;
+  };
+  const onTouchEnd = e => {
+    if (touchX.current == null) return;
+    const dx = e.changedTouches[0].clientX - touchX.current;
+    touchX.current = null;
+    if (Math.abs(dx) > 60) moveDate(dx < 0 ? 1 : -1);
+  };
   const tagStyle = group => ({
     fontSize: "12px",
     fontWeight: 800,
@@ -8629,10 +8851,11 @@ function FillStatusPanel({
     background: group === "S" ? "#EEEDFE" : group === "휴충당" ? "#E1F5EE" : "#E6F1FB",
     color: group === "S" ? "#3C3489" : group === "휴충당" ? "#085041" : "#0C447C"
   });
-  const renderDetail = () => {
-    if (!selectedDate || loading) return null;
-    const day = buildDay(selectedDate, true);
-    const headerColor = dateHeaderColor(selectedDate, holidaySet);
+
+  // 하루치 칸 (휴대폰은 이것 하나, PC는 전날·당일·다음날 3개)
+  const renderDayColumn = (dateStr, isMain) => {
+    const day = buildDay(dateStr, true);
+    const headerColor = dateHeaderColor(dateStr, holidaySet);
     const nameOfDia = {};
     day.needs.forEach(n => {
       if (!nameOfDia[n.dia]) nameOfDia[n.dia] = n.name;
@@ -8642,25 +8865,22 @@ function FillStatusPanel({
       if (day.isFill(r.fill)) coveredBy[r.fill] = r.key;
     });
     const groups = [["대기", "대기"], ["S", "S교번"], ["휴충당", "휴충당"]];
-    const dirty = Object.keys(draft).length > 0;
+    const saving = savingDate === dateStr;
     return /*#__PURE__*/React.createElement("div", {
+      key: dateStr,
       style: {
-        ...modal.overlay,
-        alignItems: "safe center",
-        justifyContent: "center",
-        zIndex: 200
-      },
-      onClick: e => {
-        e.stopPropagation();
-        if (dirty && !confirm("저장하지 않은 변경이 있어요. 닫을까요?")) return;
-        setSelectedDate(null);
+        flex: "1 1 0",
+        minWidth: 0,
+        boxSizing: "border-box",
+        ...(isWide ? {
+          height: "100%",
+          overflowY: "auto",
+          padding: "12px",
+          borderRadius: "12px",
+          background: isMain ? "#fff" : "#fafafa",
+          border: isMain ? "2px solid #1b3a5c" : "1px solid #eee"
+        } : {})
       }
-    }, /*#__PURE__*/React.createElement("div", {
-      style: {
-        ...modal.sheet,
-        maxWidth: "480px"
-      },
-      onClick: e => e.stopPropagation()
     }, /*#__PURE__*/React.createElement("div", {
       style: {
         display: "flex",
@@ -8668,40 +8888,20 @@ function FillStatusPanel({
         gap: "8px",
         marginBottom: "8px"
       }
-    }, /*#__PURE__*/React.createElement("button", {
-      style: cal.navBtnSmall || adminStyles.adminBtn,
-      onClick: () => moveDate(-1)
-    }, "‹"), /*#__PURE__*/React.createElement("div", {
+    }, /*#__PURE__*/React.createElement("div", {
       style: {
-        ...modal.dateTitle,
         flex: 1,
-        margin: 0,
-        textAlign: "center",
+        fontSize: isMain ? "17px" : "15px",
+        fontWeight: 800,
         color: headerColor
       }
-    }, formatDateHeader(selectedDate), " 충당"), /*#__PURE__*/React.createElement("button", {
-      style: cal.navBtnSmall || adminStyles.adminBtn,
-      onClick: () => moveDate(1)
-    }, "›")), day.recs.length === 0 ? /*#__PURE__*/React.createElement("div", {
+    }, formatDateHeader(dateStr), !isMain && /*#__PURE__*/React.createElement("span", {
       style: {
-        textAlign: "center",
+        fontSize: "11px",
         color: "#aaa",
-        padding: "20px 0"
+        marginLeft: "6px"
       }
-    }, "이 날은 휴가자가 없어요") : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
-      style: {
-        display: "flex",
-        alignItems: "center",
-        gap: "6px",
-        marginBottom: "4px"
-      }
-    }, /*#__PURE__*/React.createElement("span", {
-      style: {
-        fontSize: "12px",
-        color: "#888",
-        flex: 1
-      }
-    }, "휴가 교번"), /*#__PURE__*/React.createElement("span", {
+    }, dateStr < selectedDate ? "전날" : "다음날")), day.recs.length > 0 && /*#__PURE__*/React.createElement("span", {
       style: {
         fontSize: "12px",
         fontWeight: 800,
@@ -8710,26 +8910,49 @@ function FillStatusPanel({
         padding: "2px 10px",
         background: day.done ? "#1caa5c" : "#e08a20"
       }
-    }, day.done ? "확정 " : "신청 ", day.recs.length)), /*#__PURE__*/React.createElement("div", {
+    }, day.done ? "확정 " : "신청 ", day.recs.length)), day.recs.length === 0 ? /*#__PURE__*/React.createElement("div", {
       style: {
-        display: "flex",
-        flexWrap: "wrap",
-        gap: "4px",
-        marginBottom: "6px"
+        textAlign: "center",
+        color: "#aaa",
+        padding: "20px 0"
+      }
+    }, "이 날은 휴가자가 없어요") : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+      style: {
+        background: "#f4f5f7",
+        borderRadius: "10px",
+        padding: "6px 10px"
       }
     }, day.needs.map((n, i) => {
-      const ok = n.noNeed || coveredBy[n.dia];
-      return /*#__PURE__*/React.createElement("span", {
+      const ok = !n.noNeed && coveredBy[n.dia];
+      const color = n.noNeed ? "#888" : ok ? "#1b3a5c" : "#c62828";
+      return /*#__PURE__*/React.createElement("div", {
         key: i,
         style: {
-          fontSize: "12px",
-          fontWeight: 700,
-          padding: "3px 8px",
-          borderRadius: "6px",
-          background: n.noNeed ? "#f1efe8" : ok ? "#E1F5EE" : "#FAECE7",
-          color: n.noNeed ? "#888" : ok ? "#085041" : "#A32D2D"
+          display: "flex",
+          alignItems: "center",
+          gap: "8px",
+          padding: "4px 0",
+          fontSize: "14px",
+          color
         }
-      }, n.dia || "-", " ", n.name, " ", n.noNeed ? "又" : ok ? "✓" : "미충당");
+      }, /*#__PURE__*/React.createElement("span", {
+        style: {
+          fontWeight: 800,
+          minWidth: "40px",
+          color: n.noNeed ? "#888" : ok ? "#185FA5" : "#c62828"
+        }
+      }, n.dia || "-"), /*#__PURE__*/React.createElement("span", {
+        style: {
+          flex: 1,
+          minWidth: 0
+        }
+      }, n.name, " (", n.type, ")"), /*#__PURE__*/React.createElement("span", {
+        style: {
+          fontSize: "12px",
+          fontWeight: 800,
+          color: n.noNeed ? "#888" : ok ? "#0F6E56" : "#c62828"
+        }
+      }, n.noNeed ? "又" : ok ? "✓" : "미충당"));
     })), groups.map(([g, title]) => {
       const list = day.rows.filter(r => r.group === g);
       if (!list.length) return null;
@@ -8745,7 +8968,7 @@ function FillStatusPanel({
       }, title), list.map(r => {
         let right;
         if (r.locked) {
-          const txt = r.fill === "又" ? `又 · ${r.note || ""}` : r.fill === "대기휴무" ? `${r.note} · 대기휴무` : r.fill ? `${r.fill}${nameOfDia[r.fill] ? ` (${nameOfDia[r.fill]})` : ""}` : r.note || "-";
+          const txt = r.fill === "又" ? `又 · ${r.note || ""}` : r.fill === "대기휴무" ? `${r.note} · 대기휴무` : r.fill ? `${r.fill}${nameOfDia[r.fill] ? ` (${nameOfDia[r.fill]})` : ""}` : "-";
           right = /*#__PURE__*/React.createElement("div", {
             style: {
               fontSize: "13px",
@@ -8758,10 +8981,16 @@ function FillStatusPanel({
           const options = ["대기", ...day.needDias.filter((d, i) => day.needDias.indexOf(d) === i && (!coveredBy[d] || coveredBy[d] === r.key))];
           right = /*#__PURE__*/React.createElement("select", {
             value: r.fill || "대기",
-            onChange: e => setDraft(prev => ({
-              ...prev,
-              [r.key]: e.target.value
-            })),
+            onChange: e => {
+              const val = e.target.value;
+              setDrafts(prev => ({
+                ...prev,
+                [dateStr]: {
+                  ...(prev[dateStr] || {}),
+                  [r.key]: val
+                }
+              }));
+            },
             style: {
               ...modal.input,
               width: "150px",
@@ -8790,6 +9019,7 @@ function FillStatusPanel({
         }, r.label), /*#__PURE__*/React.createElement("div", {
           style: {
             flex: 1,
+            minWidth: 0,
             fontSize: "14px",
             fontWeight: 700,
             color: "#1b3a5c"
@@ -8803,18 +9033,84 @@ function FillStatusPanel({
         opacity: saving ? 0.6 : 1
       },
       disabled: saving,
-      onClick: handleSave
-    }, saving ? "저장 중..." : "저장 (교번앱에 반영)")), /*#__PURE__*/React.createElement("button", {
+      onClick: () => handleSave(dateStr)
+    }, saving ? "저장 중..." : isDirty(dateStr) ? "저장 (교번앱에 반영) •" : "저장 (교번앱에 반영)")));
+  };
+  const navBtn = (label, delta) => /*#__PURE__*/React.createElement("button", {
+    style: {
+      ...adminStyles.adminBtn,
+      background: "#f1f3f6",
+      color: "#1b3a5c",
+      fontSize: "18px",
+      padding: "4px 14px"
+    },
+    onClick: () => moveDate(delta)
+  }, label);
+  const renderDetail = () => {
+    if (!selectedDate || loading) return null;
+    if (isWide) {
+      return renderFloatingWindow_(win, 1300, closeDetail, /*#__PURE__*/React.createElement("div", {
+        style: {
+          display: "flex",
+          gap: "10px",
+          flex: "1 1 auto",
+          minHeight: 0
+        }
+      }, renderDayColumn(addDays(selectedDate, -1), false), renderDayColumn(selectedDate, true), renderDayColumn(addDays(selectedDate, 1), false)), /*#__PURE__*/React.createElement("div", {
+        style: {
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: "12px",
+          marginBottom: "10px",
+          flexShrink: 0
+        }
+      }, navBtn("‹", -1), /*#__PURE__*/React.createElement("div", {
+        style: {
+          fontSize: "16px",
+          fontWeight: 800,
+          color: "#1b3a5c"
+        }
+      }, "📋 충당 현황"), navBtn("›", 1)));
+    }
+    return /*#__PURE__*/React.createElement("div", {
+      style: {
+        ...modal.overlay,
+        alignItems: "safe center",
+        justifyContent: "center",
+        zIndex: 200
+      },
+      onClick: e => {
+        e.stopPropagation();
+        closeDetail();
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        ...modal.sheet,
+        maxWidth: "480px"
+      },
+      onClick: e => e.stopPropagation(),
+      onTouchStart,
+      onTouchEnd
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        justifyContent: "space-between",
+        marginBottom: "8px"
+      }
+    }, navBtn("‹", -1), navBtn("›", 1)), renderDayColumn(selectedDate, true), /*#__PURE__*/React.createElement("button", {
       style: {
         ...styles.button,
         marginTop: "8px"
       },
-      onClick: () => {
-        if (dirty && !confirm("저장하지 않은 변경이 있어요. 닫을까요?")) return;
-        setSelectedDate(null);
-      }
+      onClick: closeDetail
     }, "닫기")));
   };
+  const firstDow = new Date(viewYear, viewMonth, 1).getDay();
+  const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+  const cells = [...Array(firstDow).fill(null), ...Array.from({
+    length: daysInMonth
+  }, (_, i) => i + 1)];
   return /*#__PURE__*/React.createElement("div", {
     style: modal.overlay,
     onClick: onClose
@@ -8876,7 +9172,10 @@ function FillStatusPanel({
     return /*#__PURE__*/React.createElement("div", {
       key: i,
       style: cal.dayCell(key === todayKey),
-      onClick: () => openDate(key)
+      onClick: () => {
+        setDrafts({});
+        setSelectedDate(key);
+      }
     }, /*#__PURE__*/React.createElement("div", {
       style: cal.dayNum(getDayType(key, holidaySet))
     }, d), /*#__PURE__*/React.createElement("div", {
@@ -9185,10 +9484,12 @@ function HyuchungdangAdminPanel({
       setAssignSubstituteDia("");
     }).catch(err => alert("지정 실패: " + (err && err.message ? err.message : err))).finally(() => setAssignSaving(false));
   };
+  const hyuWin = useFloatingWindow_();
   const closeDetail = () => {
     setSelectedDate(null);
     setShowAssignForm(false);
     setEditingConfirmId(null);
+    hyuWin.reset();
   };
   const firstWeekday = new Date(viewYear, viewMonth, 1).getDay();
   const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
@@ -9319,7 +9620,14 @@ function HyuchungdangAdminPanel({
     }, displayCount));
   })))), selectedDate && (() => {
     const headerColor = dateHeaderColor(selectedDate, holidaySet);
-    return /*#__PURE__*/React.createElement("div", {
+    // 🆕 PC에서는 휴가확인 창처럼 떠있는 창 (끌어서 이동·아래로 높이 조절), 휴대폰은 지금처럼
+    const wrapHyuDetail_ = sheetEl => isWideScreen ? renderFloatingWindow_(hyuWin, 560, closeDetail, /*#__PURE__*/React.createElement("div", {
+      style: {
+        flex: "1 1 auto",
+        minHeight: 0,
+        overflowY: "auto"
+      }
+    }, sheetEl)) : /*#__PURE__*/React.createElement("div", {
       style: {
         ...modal.overlay,
         alignItems: "safe center",
@@ -9328,12 +9636,22 @@ function HyuchungdangAdminPanel({
       },
       onClick: e => {
         e.stopPropagation();
-        if (!isWideScreen) closeDetail();
+        closeDetail();
       }
-    }, /*#__PURE__*/React.createElement("div", {
+    }, sheetEl);
+    return wrapHyuDetail_(/*#__PURE__*/React.createElement("div", {
       style: {
         ...modal.sheet,
-        maxWidth: "480px"
+        maxWidth: "480px",
+        ...(isWideScreen ? {
+          maxWidth: "none",
+          width: "100%",
+          maxHeight: "none",
+          margin: 0,
+          padding: "4px",
+          boxShadow: "none",
+          background: "transparent"
+        } : {})
       },
       onClick: e => e.stopPropagation()
     }, /*#__PURE__*/React.createElement("div", {
