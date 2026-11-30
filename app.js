@@ -4370,7 +4370,7 @@ function MainScreen({
     setShowManagerForm(true);
   };
   const branchAllEmployees = employees.filter(e => e.branch === currentUser.branch);
-  const handleSubmitManagerRecord = () => {
+  const handleSubmitManagerRecord = checked => {
     const target = branchAllEmployees.find(e => e.id === managerTargetId);
 
     // 대상자를 지정하는 경우에만 대상자 선택 확인
@@ -4394,6 +4394,32 @@ function MainScreen({
     // ★ 대상자 미정이면 이름과 DIA 모두 미지정
     const finalName = managerFormUnassigned ? "미지정" : target.name;
     const finalDia = managerFormUnassigned ? "미지정" : normalizeSInput_(currentUser.branch, selectedDate, managerFormDia, holidaySet);
+
+    // 🆕 저장 전 확인 (최신 기록 기준) - 같은 사람을 같은 날 두 번 넣는 건 막고,
+    // 보장인원을 넘으면 한 번 물어봐요 (운용 판단으로 넘겨서 기록하는 건 가능)
+    if (checked !== true) {
+      setManagerSaving(true);
+      waitForFirestore().then(() => Promise.all([VacFacade.getByDate(selectedDate, currentUser.branch), prevDateStr ? VacFacade.getByDate(prevDateStr, currentUser.branch) : Promise.resolve([])])).then(([dayRecs, prevRecs]) => {
+        setManagerSaving(false);
+        const active = (dayRecs || []).filter(v => v.branch === currentUser.branch && v.status !== "취소됨");
+        const prevActive = (prevRecs || []).filter(v => v.branch === currentUser.branch && v.status !== "취소됨");
+        if (!managerFormUnassigned && target && active.some(v => !v.unassigned && (v.employeeId === target.id || v.name === target.name))) {
+          alert(`${target.name}님은 이 날짜(${selectedDate})에 이미 기록이 있어요.\n같은 사람을 같은 날 두 번 기록할 수 없어요. 기존 기록을 확인해주세요.`);
+          return;
+        }
+        if (isCapacityType(finalVacationType)) {
+          const cnt = active.filter(v => isCapacityType(v.vacationType)).length;
+          const cap = gyeongsanCapacity(currentUser.branch, selectedDate, active, holidaySet, prevActive);
+          if (cnt >= cap && !confirm(`이 날짜는 보장인원(${cap}명)이 다 찼어요. (지금 ${cnt}명)\n그래도 기록할까요?`)) return;
+        }
+        handleSubmitManagerRecord(true);
+      }).catch(err => {
+        setManagerSaving(false);
+        console.error(err);
+        alert("확인 중 오류가 발생했어요: " + (err && err.message ? err.message : err));
+      });
+      return;
+    }
 
     // 비번(~)으로 입력하면 전날 야간도 같이 기록해요 (본인 신청과 같은 규칙, 운용은 정원 확인 없음)
     // 병가·청휴 같은 보장인원 미포함 종류는 운용이 확인 후 야간·비번을 각각 직접 입력해요 (자동 짝 입력 안 함)
