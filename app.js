@@ -1979,7 +1979,7 @@ function App() {
       style: {
         ...styles.button,
         marginTop: "10px"
-        },
+      },
       onClick: handleForgotPin
     }, "PIN을 잊으셨나요? 관리자에게 재설정 요청"));
   }
@@ -7546,7 +7546,7 @@ function LotteryApplyPanel({
     }, " · 응모완료(추첨 대기)"), entry.result === "당첨" && /*#__PURE__*/React.createElement("span", {
       style: {
         color: "#1caa5c"
-        }
+      }
     }, " · ✅당첨"), entry.result === "낙첨" && /*#__PURE__*/React.createElement("span", {
       style: {
         color: "#e02020"
@@ -8830,6 +8830,28 @@ function FillStatusPanel({
       alert(day.missing.length ? `${dateStr} 저장했어요.\n아직 충당 안 된 교번: ${day.missing.join(", ")}` : `${dateStr} 저장했어요. 모두 충당됐어요 ✅`);
     }).catch(err => alert("저장 실패: " + (err && err.message ? err.message : err))).finally(() => setSavingDate(null));
   };
+  // 🆕 테스트 정리용 - 슈퍼관리자(권재림)만 보여요. 운용 협의 후 실사용 전에 없앨 예정
+  const canClearFill = isSuperAdminUser(currentUser) && !!(window.FillAPI && window.FillAPI.deleteDay);
+  const handleClearDay = dateStr => {
+    if (!confirm(`${dateStr} 충당 기록을 지울까요?\n(휴가·휴충당 기록은 그대로예요. 충당 지정만 지워져요)`)) return;
+    window.FillAPI.deleteDay(branch, dateStr).then(() => {
+      setFillDays(prev => {
+        const n = {
+          ...prev
+        };
+        delete n[dateStr];
+        return n;
+      });
+      setDrafts(prev => {
+        const n = {
+          ...prev
+        };
+        delete n[dateStr];
+        return n;
+      });
+      alert(`${dateStr} 충당 기록을 지웠어요.`);
+    }).catch(err => alert("지우기 실패: " + (err && err.message ? err.message : err)));
+  };
   const closeDetail = () => {
     if (anyDirty() && !confirm("저장하지 않은 변경이 있어요. 닫을까요?")) return;
     setDrafts({});
@@ -9061,7 +9083,15 @@ function FillStatusPanel({
         marginTop: "8px"
       },
       onClick: () => setBigDate(dateStr)
-    }, "🔍 이 날 크게 보기 (캡처용)")));
+    }, "🔍 이 날 크게 보기 (캡처용)"), canClearFill && fillDays[dateStr] && /*#__PURE__*/React.createElement("button", {
+      style: {
+        ...styles.button,
+        marginTop: "8px",
+        color: "#c62828",
+        borderColor: "#f3c4c4"
+      },
+      onClick: () => handleClearDay(dateStr)
+    }, "🗑️ 이 날 충당 기록 지우기 (테스트용)")));
   };
 
   // 🆕 이 날 크게 보기 - 충당 내역만 큼직하게 정리해서, 사진 찍어 문자로 보내기 좋게
