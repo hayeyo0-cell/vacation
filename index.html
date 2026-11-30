@@ -683,6 +683,35 @@
     },
   };
 
+  // 🆕 충당 현황 (운용이 지정한 충당표) - 소속·월별 문서 1개: fill_assignments/{소속}_{YYYY-MM}
+  // days[날짜] = { rows: { 대1: {name, fill, ...}, ... }, missing, savedAt, savedBy }
+  // 교번앱도 이 문서를 읽어서 충당자 교번을 바꿔요. 공개 여부는 fill_assignments/_config 의 published
+  const FILL_COLLECTION = "fill_assignments";
+  window.FillAPI = {
+    async getMonth(branch, ym) {
+      const snap = await getDoc(doc(db, FILL_COLLECTION, `${branch}_${ym}`));
+      return snap.exists() ? (snap.data().days || {}) : {};
+    },
+    async saveDay(branch, dateStr, data) {
+      const ym = dateStr.slice(0, 7);
+      const ref = doc(db, FILL_COLLECTION, `${branch}_${ym}`);
+      try {
+        // 그 날짜 칸만 통째로 바꿔요 (다른 날짜는 그대로)
+        await updateDoc(ref, { [`days.${dateStr}`]: data, updatedAt: serverTimestamp() });
+      } catch (e) {
+        // 그 달 문서가 아직 없으면 새로 만들어요
+        await setDoc(ref, { branch, month: ym, days: { [dateStr]: data }, updatedAt: serverTimestamp() }, { merge: true });
+      }
+    },
+    async getConfig() {
+      const snap = await getDoc(doc(db, FILL_COLLECTION, "_config"));
+      return snap.exists() ? snap.data() : { published: false };
+    },
+    async setConfig(fields) {
+      await setDoc(doc(db, FILL_COLLECTION, "_config"), { ...fields, updatedAt: serverTimestamp() }, { merge: true });
+    },
+  };
+
   // 자동 백업(주 1회) 관련 - 마지막 백업 시각을 저장/조회
   window.SystemAPI = {
     // 교번 변경 예약 목록 - 문서 1개(system/roster_changes)에 배열로 저장해요 (앱 켤 때 읽기 1회)
@@ -736,7 +765,7 @@
   window.dispatchEvent(new Event("firestore-ready"));
 </script>
 
-<script src="app.js?v=20261130d5"></script>
+<script src="app.js?v=20261130fill1"></script>
 
 <script>
   if ("serviceWorker" in navigator) {
