@@ -3640,28 +3640,8 @@ function MainScreen({
     const start = `${viewYear}-${pad2(viewMonth + 1)}-01`;
     const lastDay = new Date(viewYear, viewMonth + 1, 0).getDate();
     const end = `${viewYear}-${pad2(viewMonth + 1)}-${pad2(lastDay)}`;
-    if (inPeakWindow) {
-      setLoading(true);
-      let cancelled = false;
-      let unsubscribe = null;
-      waitForFirestore().then(() => {
-        if (cancelled) return;
-        unsubscribe = VacFacade.subscribeRange(start, end, currentUser.branch, list => {
-          const map = {};
-          (list || []).forEach(v => {
-            if (!map[v.date]) map[v.date] = [];
-            map[v.date].push(v);
-          });
-          Object.values(map).forEach(arr => arr.sort((a, b) => (a.name || "").localeCompare(b.name || "")));
-          setMonthMap(map);
-          setLoading(false);
-        });
-      });
-      return () => {
-        cancelled = true;
-        if (unsubscribe) unsubscribe();
-      };
-    }
+    // (9시대에도 달력은 1회 조회만 해요 - 달 전체를 실시간 구독하면 신청 1건마다 보고 있는 모든 사람에게
+    //  다시 보내져서 읽기가 폭증했어요. 9시대 실시간은 아래 "열어둔 날짜 1일치"만 해요.)
 
     // 살짝(200ms) 지연을 둬서, ‹ › 를 빠르게 여러 번 눌러 여러 달을 휙휙 지나칠 때
     // 지나친 중간 달들까지 전부 조회하지 않고 최종적으로 멈춘 달만 조회하게 해요.
@@ -3671,6 +3651,29 @@ function MainScreen({
     }, 200);
     return () => clearTimeout(timer);
   }, [viewYear, viewMonth, currentUser.branch, loadMonth, inPeakWindow]);
+  // ⭐ 짝수달 1일 9시대: 날짜 상세창을 열어둔 동안 "그 하루치 문서 1개"만 실시간으로 봐요.
+  //  신청하려는 날의 인원은 실시간으로 정확하고, 읽기는 그 날짜에 신청·취소가 있을 때만 생겨요.
+  //  받은 최신 내용은 달력(monthMap)에도 그대로 넣어서, 창을 닫으면 달력 숫자도 최신이에요.
+  useEffect(() => {
+    if (!inPeakWindow || !selectedDate) return;
+    let cancelled = false;
+    let unsubscribe = null;
+    const dateKey = selectedDate;
+    waitForFirestore().then(() => {
+      if (cancelled) return;
+      unsubscribe = VacFacade.subscribeRange(dateKey, dateKey, currentUser.branch, list => {
+        const arr = (list || []).filter(v => v.date === dateKey).sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+        setMonthMap(prev => ({
+          ...prev,
+          [dateKey]: arr
+        }));
+      });
+    });
+    return () => {
+      cancelled = true;
+      if (unsubscribe) unsubscribe();
+    };
+  }, [inPeakWindow, selectedDate, currentUser.branch]);
   const changeMonth = delta => {
     let y = viewYear;
     let m = viewMonth + delta;
@@ -4115,10 +4118,9 @@ function MainScreen({
     }).finally(() => setSaving(false));
   };
   // 오류(마감·중복 등) 뒤 화면 갱신용 - 달 전체(최대 31회 읽기) 대신 관련 날짜만 다시 읽어요.
-  // 실시간 구독 중(오픈 직후 9시대)엔 어차피 자동 반영되니 아예 읽지 않아요.
+  // 오픈 직후 9시대엔 열어둔 날짜가 실시간으로 반영되니 그 날짜만 빼고 읽어요.
   const refreshDays = dates => {
-    if (inPeakWindow) return;
-    const list = [...new Set((dates || []).filter(Boolean))];
+    const list = [...new Set((dates || []).filter(Boolean))].filter(d => !(inPeakWindow && d === selectedDate));
     if (!list.length) return;
     waitForFirestore().then(() => Promise.all(list.map(d => VacFacade.getByDate(d, currentUser.branch).then(recs => [d, recs])))).then(pairs => {
       setMonthMap(prev => {
@@ -5133,7 +5135,18 @@ function MainScreen({
     }
   }, /*#__PURE__*/React.createElement("div", {
     style: cal.monthTitle
-  }, viewYear, "년 ", viewMonth + 1, "월"), (viewYear !== now.getFullYear() || viewMonth !== now.getMonth()) && /*#__PURE__*/React.createElement("button", {
+  }, viewYear, "년 ", viewMonth + 1, "월"), inPeakWindow && /*#__PURE__*/React.createElement("button", {
+    style: {
+      border: "1px solid rgba(255,255,255,0.6)",
+      background: "rgba(255,255,255,0.12)",
+      color: "#ffffff",
+      fontSize: "11px",
+      fontWeight: 700,
+      padding: "2px 8px",
+      borderRadius: "6px"
+    },
+    onClick: () => loadMonth(viewYear, viewMonth)
+  }, loading ? "불러오는 중..." : "🔄 달력 새로고침"), (viewYear !== now.getFullYear() || viewMonth !== now.getMonth()) && /*#__PURE__*/React.createElement("button", {
     style: {
       border: "1px solid rgba(255,255,255,0.4)",
       background: "transparent",
