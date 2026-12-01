@@ -1982,7 +1982,7 @@ function App() {
       },
       onClick: handleForgotPin
     }, "PIN을 잊으셨나요? 관리자에게 재설정 요청"));
-  }
+    }
 
   // 메인 화면 - 날짜별 조회
   if (step === "main") {
@@ -7934,7 +7934,6 @@ function LotteryAdminPanel({
     setDrawing(event.id);
     try {
       const entries = (entriesByEvent[event.id] || []).filter(en => en.result === "대기중");
-
       // 1) 날짜별 현재 여유 인원(정원) 계산 + 그 날짜 응모자를 무작위 순서로 섞어서 대기열 구성
       const capacityLeft = {};
       const activeCapacityCountByDate = {};
@@ -8399,11 +8398,13 @@ function LotteryAdminPanel({
 /* ------------------------------------------------------------------ */
 // 🆕 충당 푸시 알림 - 충당표를 저장(또는 지우기)하면, 교번이 바뀐 사람 폰으로 알림을 보내요 (오늘 이후 날짜만)
 // 실제 발송은 Apps Script("교번 푸시")가 해요. 교번앱에서 "🔔 폰 알림 받기"를 켠 사람만 받아요.
+// 폰 푸시 알림 사용 여부 (끄려면 false - 그러면 교번앱을 열 때 팝업으로만 알려줘요)
+const FILL_PUSH_ENABLED = true;
 const FILL_PUSH_URL = "https://script.google.com/macros/s/AKfycbwG7-PnBCDV15x9JZTImLQrQ-WshSDmvXwVqY1jEXnpYbiKpWevYovmLmzJMySgPlMK/exec";
 const FILL_PUSH_SECRET = "f46b328f1298f223538fa19a";
 function sendFillPush_(branch, dateStr, oldRows, newRows) {
   try {
-    if (branch !== "경산" || !FILL_PUSH_URL || dateStr < todayStr()) return;
+    if (!FILL_PUSH_ENABLED || branch !== "경산" || !FILL_PUSH_URL || dateStr < todayStr()) return;
     const real = f => !!f && !["대기", "대기휴무", "又", ""].includes(String(f).trim());
     const byName = rows => {
       const m = {};
