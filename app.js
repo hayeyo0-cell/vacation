@@ -8970,7 +8970,7 @@ const VAC_PUSH_FIREBASE_CONFIG = {
   appId: "1:1015564758748:web:11561d3fcf11f564308e19"
 };
 const VAC_PUSH_VAPID_KEY = "BNtUDASZjVyUTdUAcXoAtVByrQNRlKwxeVxbB0o52wS5jR04vydXo_piJBMSqKnCIwM-tzfxtQGILSS8JI_DC8s";
-const VAC_PUSH_SW_URL = "/gyobeon1/firebase-messaging-sw.js?v=3";
+const VAC_PUSH_SW_URL = "/gyobeon1/firebase-messaging-sw.js?v=4";
 const VAC_PUSH_SW_SCOPE = "/gyobeon1/firebase-cloud-messaging-push-scope";
 const LS_VAC_PUSH_ON = "vac_push_registered";
 function vacLoadScript_(src) {
@@ -9069,7 +9069,9 @@ function notifyVacancy_(branch, dateStr) {
         name,
         team,
         title: "📢 휴가 자리가 났어요",
-        body: `${when} 관심 등록한 날짜에 자리가 생겼어요 (여유 ${remain}명) · 먼저 신청하는 분이 가져가요`
+        body: `${when} 관심 등록한 날짜에 자리가 생겼어요 (여유 ${remain}명) · 먼저 신청하는 분이 가져가요`,
+        // 알림을 누르면 휴가앱이 열려요 (교번앱 말고)
+        link: String(location.href || "").split(/[?#]/)[0]
       }));
       if (!items.length) return;
       fetch(FILL_PUSH_URL, {
