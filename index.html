@@ -718,6 +718,29 @@
     },
   };
 
+  // 🔔 관심 날짜 빈자리 알림 - system/vacancy_watch_{소속}_{YYYY-MM} 문서 하나에 { dates: { 날짜: { 직원ID: {name, at} } } }
+  window.WatchAPI = {
+    async getMonth(branch, ym) {
+      const snap = await getDoc(doc(db, "system", `vacancy_watch_${branch}_${ym}`));
+      return snap.exists() ? (snap.data().dates || {}) : {};
+    },
+    async add(branch, dateStr, emp) {
+      const ref = doc(db, "system", `vacancy_watch_${branch}_${dateStr.slice(0, 7)}`);
+      const val = { name: emp.name, at: Date.now() };
+      try {
+        await updateDoc(ref, { [`dates.${dateStr}.${emp.id}`]: val, updatedAt: serverTimestamp() });
+      } catch (e) {
+        await setDoc(ref, { branch, dates: { [dateStr]: { [emp.id]: val } }, updatedAt: serverTimestamp() }, { merge: true });
+      }
+    },
+    async remove(branch, dateStr, empId) {
+      const ref = doc(db, "system", `vacancy_watch_${branch}_${dateStr.slice(0, 7)}`);
+      try {
+        await updateDoc(ref, { [`dates.${dateStr}.${empId}`]: deleteField(), updatedAt: serverTimestamp() });
+      } catch (_) {}
+    },
+  };
+
   // 자동 백업(주 1회) 관련 - 마지막 백업 시각을 저장/조회
   window.SystemAPI = {
     // 교번 변경 예약 목록 - 문서 1개(system/roster_changes)에 배열로 저장해요 (앱 켤 때 읽기 1회)
@@ -771,7 +794,7 @@
   window.dispatchEvent(new Event("firestore-ready"));
 </script>
 
-<script src="app.js?v=20261130fill28"></script>
+<script src="app.js?v=20261201watch1"></script>
 
 <script>
   if ("serviceWorker" in navigator) {
