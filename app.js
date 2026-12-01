@@ -40,6 +40,11 @@ const TEAM_MAP = {
 const TEST_MODE = window.APP_STORAGE_SUFFIX === "_test";
 // 🔔 교번앱 충당 푸시 실사용 여부 - true로 바꾸면 모든 경산 직원에게 "휴가앱 알림도 허용해 주세요" 안내가 떠요
 const FILL_PUSH_PUBLIC = false;
+// 🧪 충당 현황 같이 시험하는 사람 (권재림 외) - 운용 화면 전환, 충당 현황, 교번앱 반영·알림을 쓸 수 있어요
+const FILL_TESTERS = ["권세환"];
+function isFillTester_(user) {
+  return !!user && user.branch === "경산" && FILL_TESTERS.includes(user.name);
+}
 
 // ⚠️ 3단계 스위치: true면 휴가 데이터를 예전 구조(vacations) 대신 새 구조(vacation_days)로
 // 읽고 써요. 보안규칙·색인·마이그레이션이 끝나서 이제 항상 true예요.
@@ -1997,7 +2002,7 @@ function App() {
       onSwitchUser: () => setStep("loginName"),
       onChangePin: handleChangePin
     });
-  }
+    }
   return null;
 }
 
@@ -3062,7 +3067,9 @@ function MainScreen({
   const [actingAsManager, setActingAsManager] = useState(false);
   const currentUser = realCurrentUser;
   const isAdmin = isAdminUser(currentUser);
-  const isMidManager = isMidManagerUser(currentUser, managers) || isSuperAdmin && actingAsManager;
+  // 슈퍼관리자와 충당 시험 참여자(권세환)는 운용 화면으로 전환할 수 있어요
+  const canActAsManager = isSuperAdmin || isFillTester_(currentUser);
+  const isMidManager = isMidManagerUser(currentUser, managers) || canActAsManager && actingAsManager;
   // 🆕 자리 변경 적용일이 지났으면, 관리자·운용이 앱을 켤 때 그 사람들 기록을 새 자리 번호로 자동 정리해요
   useEffect(() => {
     if (!(isAdmin || isSuperAdmin || isMidManagerUser(currentUser, managers))) return;
@@ -3130,6 +3137,7 @@ function MainScreen({
   const [showHyuchungdangAdmin, setShowHyuchungdangAdmin] = useState(false); // 휴충당 관리 (관리자, 경산 전용)
   // 🆕 충당 현황 - 운용 협의 전까지는 권재림(슈퍼관리자)만 보여요. 관리자 메뉴 "전체 공개"를 켜면 모든 운용에게 보여요.
   const [showFillStatus, setShowFillStatus] = useState(false);
+  const [fillConfigLoaded_, setFillConfigLoaded_] = useState(false);
   const [fillConfig, setFillConfig] = useState({
     published: false
   });
@@ -3137,9 +3145,23 @@ function MainScreen({
     if (currentUser.branch !== "경산") return;
     waitForFirestore().then(() => window.FillAPI && window.FillAPI.getConfig()).then(cfg => {
       if (cfg) setFillConfig(cfg);
+      setFillConfigLoaded_(true);
     }).catch(err => console.error("충당 현황 설정 불러오기 실패:", err));
   }, []);
-  const canSeeFill = currentUser.branch === "경산" && !!window.FillAPI && (isSuperAdmin || !!fillConfig.published);
+  const canSeeFill = currentUser.branch === "경산" && !!window.FillAPI && (isSuperAdmin || isFillTester_(currentUser) || !!fillConfig.published);
+  // 교번앱 반영·알림 시험 참여자 명단을 충당 설정 문서에 맞춰둬요 (교번앱이 이 명단을 읽어요)
+  useEffect(() => {
+    if (!fillConfigLoaded_ || !window.FillAPI || !(isSuperAdmin || isFillTester_(currentUser))) return;
+    const names = FILL_TESTERS.slice().sort();
+    const cur = (fillConfig.previewNames || []).slice().sort();
+    if (names.join(",") === cur.join(",")) return;
+    window.FillAPI.setConfig({
+      previewNames: names
+    }).then(() => setFillConfig(prev => ({
+      ...prev,
+      previewNames: names
+    }))).catch(err => console.warn("충당 시험 명단 저장 실패:", err));
+  }, [fillConfigLoaded_, fillConfig.previewNames]);
   const toggleFillPublished = () => {
     const next = !fillConfig.published;
     if (!confirm(next ? "충당 현황을 모든 운용에게 공개할까요?\n(교번앱도 모든 사람에게 충당 교번이 반영돼요)" : "충당 현황 공개를 끌까요?\n(다시 권재림님만 보이고, 교번앱 반영도 권재림님만 돼요)")) return;
@@ -3984,7 +4006,6 @@ function MainScreen({
       setEditingNoteId(null);
     }).catch(err => alert("메모 저장 실패: " + (err && err.message ? err.message : err)));
   };
-
   // 삭제/취소 등으로 생긴 순번 구멍 정리 - 공용 함수를 불러다 쓰고, 화면(monthMap) 갱신만 여기서 해요
   const renumberDayPriorities = (dateStr, branch) => {
     renumberDayPriorities_(dateStr, branch, freshRecords => {
@@ -5005,7 +5026,7 @@ function MainScreen({
   }, currentUser === null || currentUser === void 0 ? void 0 : currentUser.name, "님"), isMidManager && /*#__PURE__*/React.createElement("button", {
     style: cal.switchUserBtn,
     onClick: onSwitchUser
-  }, "전환"), isSuperAdmin && actingAsManager && /*#__PURE__*/React.createElement("span", {
+  }, "전환"), canActAsManager && actingAsManager && /*#__PURE__*/React.createElement("span", {
     style: {
       fontSize: "11px",
       fontWeight: 700,
@@ -5998,7 +6019,7 @@ function MainScreen({
         padding: "10px 0",
         color: "#e08a20",
         fontWeight: 600
-        }
+      }
     }, "🔁 휴충당 신청 완료", " ", /*#__PURE__*/React.createElement("span", {
       style: {
         color: "#e02020",
@@ -6056,7 +6077,7 @@ function MainScreen({
     onClick: e => e.stopPropagation()
   }, /*#__PURE__*/React.createElement("div", {
     style: modal.dateTitle
-  }, "⚙️ 관리자 메뉴"), isSuperAdmin && /*#__PURE__*/React.createElement("button", {
+  }, "⚙️ 관리자 메뉴"), canActAsManager && /*#__PURE__*/React.createElement("button", {
     style: {
       ...styles.button,
       background: "#E6F1FB",
@@ -6513,7 +6534,7 @@ function PushPermissionNotice({
 }) {
   const [hidden, setHidden] = useState(false);
   if (hidden || !currentUser || currentUser.branch !== "경산") return null;
-  if (!(FILL_PUSH_PUBLIC || isSuperAdminUser(currentUser))) return null;
+  if (!(FILL_PUSH_PUBLIC || isSuperAdminUser(currentUser) || isFillTester_(currentUser))) return null;
   if (typeof window === "undefined" || !("Notification" in window) || Notification.permission === "granted") return null;
   try {
     const later = parseInt(localStorage.getItem(LS_PUSH_NOTICE_LATER) || "0", 10);
@@ -9092,7 +9113,7 @@ function FillStatusPanel({
     }).catch(err => alert("저장 실패: " + (err && err.message ? err.message : err))).finally(() => setSavingDate(null));
   };
   // 🆕 테스트 정리용 - 슈퍼관리자(권재림)만 보여요. 운용 협의 후 실사용 전에 없앨 예정
-  const canClearFill = isSuperAdminUser(currentUser) && !!(window.FillAPI && window.FillAPI.deleteDay);
+  const canClearFill = (isSuperAdminUser(currentUser) || isFillTester_(currentUser)) && !!(window.FillAPI && window.FillAPI.deleteDay);
   const handleClearDay = dateStr => {
     if (!confirm(`${dateStr} 충당 기록을 지울까요?\n(휴가·휴충당 기록은 그대로예요. 충당 지정만 지워져요)`)) return;
     const oldRows = fillDays[dateStr] && fillDays[dateStr].rows || {};
