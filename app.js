@@ -2005,6 +2005,7 @@ function App() {
   }
   return null;
 }
+
 /* ------------------------------------------------------------------ */
 /* Firestore 준비 대기 헬퍼                                             */
 /* ------------------------------------------------------------------ */
@@ -2092,7 +2093,7 @@ function checkHyuchungdangApplyAllowed(dateStr) {
   };
   return {
     ok: true
-  };
+    };
 }
 
 // 취소 불가일 때 보여줄 안내 (규정 이유 + 특수 사유는 운용 문의)
@@ -2740,13 +2741,22 @@ const VacFacade = {
     return USE_DAY_DOCS ? window.VacationDayAPI.update(branch, dateStr, id, patch) : window.VacationAPI.update(id, patch);
   },
   cancel(branch, dateStr, id) {
-    return USE_DAY_DOCS ? window.VacationDayAPI.cancel(branch, dateStr, id) : window.VacationAPI.cancel(id);
+    const p = USE_DAY_DOCS ? window.VacationDayAPI.cancel(branch, dateStr, id) : window.VacationAPI.cancel(id);
+    // 🔔 자리가 생겼으면 관심 등록한 사람들에게 알림
+    return Promise.resolve(p).then(r => {
+      notifyVacancy_(branch, dateStr);
+      return r;
+    });
   },
   confirm(branch, dateStr, id, managerName) {
     return USE_DAY_DOCS ? window.VacationDayAPI.confirm(branch, dateStr, id, managerName) : window.VacationAPI.confirm(id, managerName);
   },
   remove(branch, dateStr, id) {
-    return USE_DAY_DOCS ? window.VacationDayAPI.remove(branch, dateStr, id) : window.VacationAPI.remove(id);
+    const p = USE_DAY_DOCS ? window.VacationDayAPI.remove(branch, dateStr, id) : window.VacationAPI.remove(id);
+    return Promise.resolve(p).then(r => {
+      notifyVacancy_(branch, dateStr);
+      return r;
+    });
   },
   // 소속 전체 (백업용) - 날짜 제한 없음
   getAll(branch) {
@@ -3425,6 +3435,132 @@ function MainScreen({
     }
   }, [selectedDate]);
   const [showRegisterForm, setShowRegisterForm] = useState(false);
+  // 🔔 관심 날짜 빈자리 알림
+  const [myWatchDates, setMyWatchDates] = useState(() => getMyWatches_(realCurrentUser));
+  const [watchBusy, setWatchBusy] = useState(false);
+  const [vacancyNotice, setVacancyNotice] = useState(null); // [{date, remain}]
+  // 🤝 휴가 양보 (운용 전용) - 보장휴가를 다른 사람에게 넘기면 받는 사람이 양보한 사람의 순번을 그대로 이어받아요
+  const [yieldFrom, setYieldFrom] = useState(null); // 양보하는 기록
+  const [yieldToId, setYieldToId] = useState("");
+  const [yieldType, setYieldType] = useState("연차");
+  const [yieldBusy, setYieldBusy] = useState(false);
+  useEffect(() => {
+    window.__vacHolidaySet = holidaySet;
+  }, [holidaySet]);
+  const toggleWatch_ = async dateStr => {
+    if (!window.WatchAPI) return alert("잠시 후 다시 시도해 주세요.");
+    const me = realCurrentUser;
+    const on = myWatchDates.includes(dateStr);
+    setWatchBusy(true);
+    try {
+      if (on) {
+        await window.WatchAPI.remove(me.branch, dateStr, me.id);
+        setMyWatches_(me, myWatchDates.filter(d => d !== dateStr));
+        setMyWatchDates(getMyWatches_(me));
+        return;
+      }
+      // 폰 알림 등록 먼저 (알림 허용 창은 버튼을 누른 직후에만 뜰 수 있어요)
+      let pushMsg = "자리가 나면 폰 알림으로 바로 알려드려요.";
+      try {
+        await registerVacPush_(me.branch, me.name);
+      } catch (e) {
+        pushMsg = "폰 알림은 등록하지 못했어요.\n(" + (e && e.message ? e.message : e) + ")\n대신 휴가앱을 열 때 팝업으로 알려드려요.";
+      }
+      await window.WatchAPI.add(me.branch, dateStr, {
+        id: me.id,
+        name: me.name
+      });
+      setMyWatches_(me, [...myWatchDates, dateStr]);
+      setMyWatchDates(getMyWatches_(me));
+      alert(`🔔 ${dateStr} 관심 등록했어요.\n${pushMsg}\n\n· 관심 등록한 모두에게 동시에 알려요 (먼저 신청한 분이 가져가요)\n· 짝수달 1일은 폰 알림 없이 팝업으로만 알려드려요`);
+    } catch (e) {
+      alert("관심 등록 실패: " + (e && e.message ? e.message : e));
+    } finally {
+      setWatchBusy(false);
+    }
+  };
+  const renderWatchButton_ = () => {
+    if (!selectedDate || selectedDate < todayStr()) return null;
+    const on = myWatchDates.includes(selectedDate);
+    return /*#__PURE__*/React.createElement("button", {
+      style: {
+        marginTop: "8px",
+        padding: "10px 14px",
+        borderRadius: "10px",
+        fontSize: "14px",
+        fontWeight: 800,
+        cursor: "pointer",
+        border: on ? "1px solid #5DCAA5" : "1px solid #1b3a5c",
+        background: on ? "#E1F5EE" : "#fff",
+        color: on ? "#085041" : "#1b3a5c",
+        opacity: watchBusy ? 0.6 : 1
+      },
+      disabled: watchBusy,
+      onClick: () => toggleWatch_(selectedDate)
+    }, watchBusy ? "처리 중..." : on ? "🔔 관심 등록됨 (누르면 해제)" : "🔔 자리 나면 알려주기");
+  };
+  // 휴가앱을 열 때 - 관심 날짜에 자리가 있으면 팝업 (그날 이미 신청했으면 관심 등록은 자동 정리)
+  const checkMyWatches_ = () => {
+    const me = realCurrentUser;
+    const dates = getMyWatches_(me).slice(0, 10);
+    setMyWatchDates(getMyWatches_(me));
+    if (!dates.length || !window.WatchAPI) return;
+    Promise.all(dates.map(d => VacFacade.getByRange(addDaysStr_(d, -1), d, me.branch).then(recs => {
+      const act = x => (recs || []).filter(v => v.date === x && v.branch === me.branch && v.status !== "취소됨");
+      const dayAct = act(d);
+      if (dayAct.some(v => v.employeeId === me.id)) {
+        window.WatchAPI.remove(me.branch, d, me.id).catch(() => {});
+        return {
+          date: d,
+          done: true
+        };
+      }
+      const capacity = gyeongsanCapacity(me.branch, d, dayAct, window.__vacHolidaySet || holidaySet, act(addDaysStr_(d, -1)));
+      const remain = capacity - dayAct.filter(v => isCapacityType(v.vacationType)).length;
+      return {
+        date: d,
+        remain
+      };
+    }).catch(() => null))).then(res => {
+      const doneDates = res.filter(r => r && r.done).map(r => r.date);
+      if (doneDates.length) {
+        setMyWatches_(me, getMyWatches_(me).filter(d => !doneDates.includes(d)));
+        setMyWatchDates(getMyWatches_(me));
+      }
+      const open = res.filter(r => r && !r.done && r.remain > 0);
+      setVacancyNotice(open.length ? open : null);
+    });
+  };
+  useEffect(() => {
+    let last = 0;
+    const run = () => {
+      if (Date.now() - last < 60 * 1000) return;
+      last = Date.now();
+      waitForFirestore().then(checkMyWatches_).catch(() => {});
+    };
+    const t0 = setTimeout(run, 2500); // 공휴일 목록을 먼저 불러온 뒤에 (보장인원 계산에 필요)
+    const onVis = () => {
+      if (document.visibilityState === "visible") run();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      clearTimeout(t0);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, []);
+  const goToWatchDate_ = dateStr => {
+    setVacancyNotice(null);
+    const [y, m] = dateStr.split("-").map(Number);
+    setViewYear(y);
+    setViewMonth(m - 1);
+    setSelectedDate(dateStr);
+    setShowRegisterForm(false);
+    setFormType(VACATION_TYPES[0]);
+    setFormDia(codeForDate(dateStr));
+    window.history.pushState({
+      modal: true
+    }, "");
+  };
   const [formType, setFormType] = useState(VACATION_TYPES[0]);
   const [formDia, setFormDia] = useState("");
   const [saving, setSaving] = useState(false);
@@ -4702,6 +4838,60 @@ function MainScreen({
     if (!bc) return "";
     const offset = diffDays_(BASE_DATE, dateStr);
     return shiftCodeByDays_(order, bc, offset);
+  };
+  const isNightish_ = dia => {
+    const d = String(dia || "").trim();
+    return !!d && (d.endsWith("~") || isNightShiftCode(d, currentUser.branch));
+  };
+  const openYield_ = record => {
+    setYieldFrom(record);
+    setYieldToId("");
+    setYieldType(CAPACITY_TYPES.includes(record.vacationType) ? record.vacationType : "연차");
+  };
+  const doYield_ = () => {
+    const from = yieldFrom;
+    const to = branchAllEmployees.find(e => e.id === yieldToId);
+    if (!from || !to) return alert("양보받을 분을 골라주세요.");
+    const toDia = codeForEmployeeOnDate(to.id, from.date);
+    if (!confirm(`${from.date} ${from.name}님(${from.vacationType}, 순번 ${from.priority || "-"})의 휴가를\n${to.name}님(${yieldType}, ${toDia || "교번 없음"})에게 양보할까요?\n\n${to.name}님이 ${from.priority || "-"}번 순번을 그대로 이어받아요.`)) return;
+    setYieldBusy(true);
+    const branch = from.branch;
+    VacFacade.getByDate(from.date, branch).then(recs => {
+      const active = (recs || []).filter(v => v.branch === branch && v.status !== "취소됨");
+      if (active.some(v => v.employeeId === to.id || v.name === to.name)) throw new Error(`${to.name}님은 이날 이미 휴가 기록이 있어요.`);
+      const maxP = Math.max(0, ...(recs || []).map(v => Number(v.priority) || 0));
+      // 양보한 기록은 취소 처리 + 맨 뒤 순번으로 (취소 기록도 순번을 차지하니 받는 분과 번호가 겹치지 않게)
+      // 빈자리 알림이 잘못 가지 않게 cancel 대신 update로 처리해요 (자리는 그대로 받는 분이 차지)
+      return VacFacade.update(branch, from.date, from.id, {
+        status: "취소됨",
+        priority: maxP + 1,
+        yieldedTo: to.name,
+        yieldedBy: currentUser.name,
+        note: `${from.note ? from.note + " · " : ""}${to.name}님에게 양보`
+      }).then(() => VacFacade.add(branch, from.date, {
+        name: to.name,
+        branch,
+        employeeId: to.id,
+        vacationType: yieldType,
+        dia: toDia,
+        date: from.date,
+        recordedBy: currentUser.name,
+        ...(from.priority != null && from.priority !== "" ? {
+          priority: from.priority
+        } : {}),
+        yieldedFrom: from.name,
+        note: `${from.name}님 양보`
+      }));
+    }).then(() => VacFacade.getByDate(from.date, branch)).then(fresh => {
+      setMonthMap(prev => ({
+        ...prev,
+        [from.date]: fresh || []
+      }));
+      setYieldFrom(null);
+      // 야간·비번은 짝 날짜도 따로 양보해야 해요 (양보는 짝을 자동으로 같이 취소하지 않아요)
+      const pairHint = isNightish_(from.dia) ? `\n\n🌙 야간·비번 휴가예요. ${String(from.dia).endsWith("~") ? "전날 야간" : "다음날 비번"}도 ${to.name}님에게 따로 양보 처리해 주세요.` : "";
+      alert(`🤝 ${to.name}님에게 양보 처리했어요.${pairHint}`);
+    }).catch(err => alert("양보 처리 실패: " + (err && err.message ? err.message : err))).finally(() => setYieldBusy(false));
   };
   const startAssigning = record => {
     setAssigningRecordId(record.id);
@@ -5988,7 +6178,15 @@ function MainScreen({
           cursor: "pointer"
         },
         onClick: () => handleStartNoteEdit(v)
-      }, v.note ? "메모수정" : "+메모")))));
+      }, v.note ? "메모수정" : "+메모"), cap && isMidManager && !cancelled && /*#__PURE__*/React.createElement("span", {
+        style: {
+          color: "#0F6E56",
+          textDecoration: "underline",
+          cursor: "pointer",
+          fontWeight: 700
+        },
+        onClick: () => openYield_(v)
+      }, "🤝 양보")))));
     })))), !isMidManager && !ghosting && (dayRecords.some(v => v.employeeId === currentUser.id && v.status !== "취소됨") ? /*#__PURE__*/React.createElement("div", {
       style: {
         textAlign: "center",
@@ -6003,7 +6201,7 @@ function MainScreen({
         fontSize: "13px",
         padding: "10px 0"
       }
-    }, "이 날짜는 보장인원이 다 찼어요 (여유 0명)") : /*#__PURE__*/React.createElement("button", {
+    }, "이 날짜는 보장인원이 다 찼어요 (여유 0명)", /*#__PURE__*/React.createElement("div", null, renderWatchButton_())) : /*#__PURE__*/React.createElement("button", {
       style: modal.addBtn,
       onClick: () => setShowRegisterForm(true)
     }, "+ 휴가 신청")), isMidManager && /*#__PURE__*/React.createElement("button", {
@@ -6242,7 +6440,170 @@ function MainScreen({
     managers: managers,
     holidaySet: holidaySet,
     currentUser: currentUser
-  })), /*#__PURE__*/React.createElement(PushPermissionNotice, {
+  })), yieldFrom && ReactDOM.createPortal(/*#__PURE__*/React.createElement("div", {
+    style: {
+      ...modal.overlay,
+      alignItems: "safe center",
+      justifyContent: "center",
+      zIndex: 470
+    },
+    onClick: () => !yieldBusy && setYieldFrom(null)
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      background: "#fff",
+      borderRadius: "16px",
+      padding: "18px",
+      width: "92%",
+      maxWidth: "420px",
+      margin: "auto"
+    },
+    onClick: e => e.stopPropagation()
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: "17px",
+      fontWeight: 800,
+      color: "#1b3a5c"
+    }
+  }, "🤝 휴가 양보"), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: "14px",
+      color: "#333",
+      margin: "10px 0",
+      lineHeight: 1.6
+    }
+  }, yieldFrom.date, " · ", /*#__PURE__*/React.createElement("b", null, yieldFrom.name), " (", yieldFrom.vacationType, ", ", yieldFrom.dia || "-", ", 순번 ", yieldFrom.priority || "-", ")", /*#__PURE__*/React.createElement("br", null), "받는 분이 이 순번을 그대로 이어받고, 양보한 분 기록은 취소로 남아요."), isNightish_(yieldFrom.dia) && /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: "13px",
+      fontWeight: 700,
+      color: "#b26a00",
+      background: "#FFF8EC",
+      borderRadius: "8px",
+      padding: "8px 10px",
+      marginBottom: "10px",
+      lineHeight: 1.5
+    }
+  }, "🌙 야간·비번 휴가예요. ", String(yieldFrom.dia).endsWith("~") ? "전날 야간" : "다음날 비번", "도 같은 분에게 따로 양보 처리해 주세요.", String(yieldFrom.dia).endsWith("~") ? " (이 날은 보통 \"○○비\" 종류)" : ""), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: "13px",
+      fontWeight: 700,
+      color: "#555",
+      marginBottom: "4px"
+    }
+  }, "받는 분"), /*#__PURE__*/React.createElement("select", {
+    value: yieldToId,
+    onChange: e => setYieldToId(e.target.value),
+    style: {
+      ...modal.input,
+      width: "100%",
+      marginBottom: "10px"
+    }
+  }, /*#__PURE__*/React.createElement("option", {
+    value: ""
+  }, "선택해 주세요"), branchAllEmployees.filter(e => e.id !== yieldFrom.employeeId && !(monthMap[yieldFrom.date] || []).some(v => v.status !== "취소됨" && (v.employeeId === e.id || v.name === e.name))).slice().sort((a, b) => (a.name || "").localeCompare(b.name || "", "ko")).map(e => {
+    const c = codeForEmployeeOnDate(e.id, yieldFrom.date);
+    return /*#__PURE__*/React.createElement("option", {
+      key: e.id,
+      value: e.id
+    }, e.name, c ? ` (${c})` : "");
+  })), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: "13px",
+      fontWeight: 700,
+      color: "#555",
+      marginBottom: "4px"
+    }
+  }, "받는 분 휴가 종류"), /*#__PURE__*/React.createElement("select", {
+    value: yieldType,
+    onChange: e => setYieldType(e.target.value),
+    style: {
+      ...modal.input,
+      width: "100%",
+      marginBottom: "14px"
+    }
+  }, CAPACITY_TYPES.map(t => /*#__PURE__*/React.createElement("option", {
+    key: t,
+    value: t
+  }, t))), /*#__PURE__*/React.createElement("button", {
+    style: {
+      ...styles.primaryButton,
+      margin: 0,
+      opacity: yieldBusy ? 0.6 : 1
+    },
+    disabled: yieldBusy,
+    onClick: doYield_
+  }, yieldBusy ? "처리 중..." : "양보 처리"), /*#__PURE__*/React.createElement("button", {
+    style: {
+      ...styles.button,
+      marginTop: "8px"
+    },
+    disabled: yieldBusy,
+    onClick: () => setYieldFrom(null)
+  }, "닫기"))), document.body), vacancyNotice && /*#__PURE__*/React.createElement("div", {
+    style: {
+      ...modal.overlay,
+      alignItems: "safe center",
+      justifyContent: "center",
+      zIndex: 260
+    },
+    onClick: () => setVacancyNotice(null)
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      background: "#fff",
+      borderRadius: "16px",
+      padding: "18px",
+      width: "92%",
+      maxWidth: "420px",
+      margin: "auto"
+    },
+    onClick: e => e.stopPropagation()
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: "17px",
+      fontWeight: 800,
+      color: "#1b3a5c"
+    }
+  }, "🔔 관심 날짜에 자리가 있어요"), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: "13px",
+      color: "#666",
+      margin: "6px 0 12px"
+    }
+  }, "먼저 신청하는 분이 가져가요."), vacancyNotice.map(r => {
+    const d = new Date(r.date + "T00:00:00");
+    return /*#__PURE__*/React.createElement("div", {
+      key: r.date,
+      style: {
+        display: "flex",
+        alignItems: "center",
+        gap: "10px",
+        padding: "10px 12px",
+        borderRadius: "10px",
+        background: "#f4f6fa",
+        marginBottom: "6px"
+      }
+    }, /*#__PURE__*/React.createElement("span", {
+      style: {
+        fontSize: "15px",
+        fontWeight: 800,
+        flex: 1
+      }
+    }, d.getMonth() + 1, "/", d.getDate(), " (", WEEKDAYS[d.getDay()], ") · 여유 ", r.remain, "명"), /*#__PURE__*/React.createElement("button", {
+      style: {
+        ...styles.primaryButton,
+        margin: 0,
+        width: "auto",
+        padding: "8px 12px",
+        fontSize: "14px"
+      },
+      onClick: () => goToWatchDate_(r.date)
+    }, "신청하러 가기"));
+  }), /*#__PURE__*/React.createElement("button", {
+    style: {
+      ...styles.button,
+      marginTop: "8px"
+    },
+    onClick: () => setVacancyNotice(null)
+  }, "닫기"))), /*#__PURE__*/React.createElement(PushPermissionNotice, {
     currentUser: currentUser
   }), !isMidManager && hyuchungdangResultsToShow.length > 0 && /*#__PURE__*/React.createElement("div", {
     style: {
@@ -8520,7 +8881,7 @@ const FILL_PUSH_TEAM = {
   경산: "ks",
   문양: "my"
 }; // 교번앱 소속 코드
-function sendFillPush_(branch, dateStr, oldRows, newRows) {
+function sendFillPush_(branch, dateStr, oldRows, newRows, allowNames) {
   try {
     const team = FILL_PUSH_TEAM[branch];
     if (!FILL_PUSH_ENABLED || !team || !FILL_PUSH_URL || dateStr < todayStr()) return;
@@ -8558,7 +8919,9 @@ function sendFillPush_(branch, dateStr, oldRows, newRows) {
         body: `${when} ${of} 충당 취소 → 원래 교번`
       });
     });
-    if (!items.length) return;
+    // 전체 공개 전에는 시험 참여자에게만 충당 알림을 보내요 (일반 직원도 빈자리 알림 때문에 알림 등록을 하니까)
+    const sendItems = allowNames ? items.filter(it => allowNames.includes(it.name)) : items;
+    if (!sendItems.length) return;
     fetch(FILL_PUSH_URL, {
       method: "POST",
       mode: "no-cors",
@@ -8567,12 +8930,165 @@ function sendFillPush_(branch, dateStr, oldRows, newRows) {
       },
       body: JSON.stringify({
         secret: FILL_PUSH_SECRET,
-        items
+        items: sendItems
       })
     }).catch(err => console.warn("충당 푸시 보내기 실패:", err));
   } catch (err) {
     console.warn("충당 푸시 준비 실패:", err);
   }
+}
+
+// 🔔 관심 날짜 빈자리 알림 ─────────────────────────────────────────
+// 보장인원이 다 찬 날짜에 "자리 나면 알려주기"를 해두면, 누군가 취소해서 자리가 생길 때
+// 관심 등록한 모두에게 동시에 폰 알림을 보내요 (먼저 신청한 사람이 가져가요). 휴가앱을 열 때도 팝업으로 알려줘요.
+// 짝수달 1일(신청 오픈 날)은 취소가 몰려서 폰 알림은 보내지 않아요 (팝업은 그대로).
+// 관심 목록: 서버 system/vacancy_watch_{소속}_{YYYY-MM} (알림 보낼 때만 읽음) + 이 폰 localStorage (화면 표시·팝업용)
+const LS_VAC_WATCH = "vac_watch_dates_v1";
+function getMyWatches_(user) {
+  try {
+    const all = JSON.parse(localStorage.getItem(LS_VAC_WATCH) || "{}");
+    return (all[(user && user.id) || ""] || []).filter(d => d >= todayStr());
+  } catch (_) {
+    return [];
+  }
+}
+function setMyWatches_(user, dates) {
+  try {
+    const all = JSON.parse(localStorage.getItem(LS_VAC_WATCH) || "{}");
+    all[(user && user.id) || ""] = [...new Set(dates)].filter(d => d >= todayStr()).sort();
+    localStorage.setItem(LS_VAC_WATCH, JSON.stringify(all));
+  } catch (_) {}
+}
+// 폰 알림 등록 (교번앱과 같은 알림 서비스워커·토큰을 같이 써요 - 같은 주소라 한 번 등록하면 두 앱 모두 받아요)
+const VAC_PUSH_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyBrBlZXbA-Tt68cnXk2XKQYms7wI3owCVI",
+  projectId: "vacation-31f9f",
+  messagingSenderId: "1015564758748",
+  appId: "1:1015564758748:web:11561d3fcf11f564308e19"
+};
+const VAC_PUSH_VAPID_KEY = "BNtUDASZjVyUTdUAcXoAtVByrQNRlKwxeVxbB0o52wS5jR04vydXo_piJBMSqKnCIwM-tzfxtQGILSS8JI_DC8s";
+const VAC_PUSH_SW_URL = "/gyobeon1/firebase-messaging-sw.js?v=3";
+const VAC_PUSH_SW_SCOPE = "/gyobeon1/firebase-cloud-messaging-push-scope";
+const LS_VAC_PUSH_ON = "vac_push_registered";
+function vacLoadScript_(src) {
+  return new Promise((resolve, reject) => {
+    if (document.querySelector(`script[src="${src}"]`)) return resolve();
+    const el = document.createElement("script");
+    el.src = src;
+    el.onload = () => resolve();
+    el.onerror = () => reject(new Error("알림 기능을 불러오지 못했어요 (인터넷 확인)"));
+    document.head.appendChild(el);
+  });
+}
+function vacTokenDocId_(token) {
+  let h = 0;
+  for (let i = 0; i < token.length; i++) h = h * 31 + token.charCodeAt(i) | 0;
+  return "t" + (h >>> 0).toString(36) + "_" + token.slice(-16).replace(/[^A-Za-z0-9_-]/g, "_");
+}
+async function registerVacPush_(branch, name) {
+  if (!("Notification" in window) || !("serviceWorker" in navigator)) throw new Error("이 폰(브라우저)은 알림을 지원하지 않아요.");
+  const perm = await Notification.requestPermission();
+  if (perm !== "granted") throw new Error("알림이 허용되지 않았어요.\n폰 설정 → 애플리케이션 → 휴가앱 → 알림 → 허용으로 바꿔주세요.");
+  await vacLoadScript_("https://www.gstatic.com/firebasejs/10.13.0/firebase-app-compat.js");
+  await vacLoadScript_("https://www.gstatic.com/firebasejs/10.13.0/firebase-messaging-compat.js");
+  const fb = window.firebase;
+  if (!fb.apps.length) fb.initializeApp(VAC_PUSH_FIREBASE_CONFIG);
+  const reg = await navigator.serviceWorker.register(VAC_PUSH_SW_URL, {
+    scope: VAC_PUSH_SW_SCOPE
+  });
+  await new Promise(resolve => {
+    if (reg.active) return resolve();
+    const sw = reg.installing || reg.waiting;
+    if (!sw) return resolve();
+    sw.addEventListener("statechange", () => {
+      if (sw.state === "activated") resolve();
+    });
+    setTimeout(resolve, 8000);
+  });
+  const token = await fb.messaging().getToken({
+    vapidKey: VAC_PUSH_VAPID_KEY,
+    serviceWorkerRegistration: reg
+  });
+  if (!token) throw new Error("알림 등록에 실패했어요. 잠시 후 다시 해주세요.");
+  const url = `https://firestore.googleapis.com/v1/projects/${VAC_PUSH_FIREBASE_CONFIG.projectId}/databases/(default)/documents/push_tokens/${vacTokenDocId_(token)}?key=${VAC_PUSH_FIREBASE_CONFIG.apiKey}`;
+  const res = await fetch(url, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      fields: {
+        name: {
+          stringValue: String(name || "").trim()
+        },
+        team: {
+          stringValue: FILL_PUSH_TEAM[branch] || "ks"
+        },
+        token: {
+          stringValue: token
+        },
+        updatedAt: {
+          timestampValue: new Date().toISOString()
+        }
+      }
+    })
+  });
+  if (!res.ok) throw new Error("알림 등록 저장 실패 (" + res.status + ")");
+  try {
+    localStorage.setItem(LS_VAC_PUSH_ON, "1");
+  } catch (_) {}
+  return true;
+}
+// 취소·삭제 뒤에 그날 자리가 생겼으면 관심 등록한 사람들에게 알림
+function isEvenMonthDay1Today_() {
+  const t = koreaTodayStr();
+  return parseInt(t.slice(8, 10), 10) === 1 && parseInt(t.slice(5, 7), 10) % 2 === 0;
+}
+function notifyVacancy_(branch, dateStr) {
+  try {
+    const team = FILL_PUSH_TEAM[branch];
+    if (!team || !FILL_PUSH_URL || !dateStr || dateStr < todayStr() || !window.WatchAPI) return;
+    if (isEvenMonthDay1Today_()) return; // 짝수달 1일은 폰 알림 안 보내요
+    const prev = addDaysStr_(dateStr, -1);
+    Promise.all([window.WatchAPI.getMonth(branch, dateStr.slice(0, 7)), VacFacade.getByRange(prev, dateStr, branch)]).then(([watches, recs]) => {
+      const watchers = Object.values(watches[dateStr] || {}).map(w => w && w.name).filter(Boolean);
+      if (!watchers.length) return;
+      const act = d => (recs || []).filter(v => v.date === d && v.branch === branch && v.status !== "취소됨");
+      const dayAct = act(dateStr);
+      const capacity = gyeongsanCapacity(branch, dateStr, dayAct, window.__vacHolidaySet || new Set(), act(prev));
+      const remain = capacity - dayAct.filter(v => isCapacityType(v.vacationType)).length;
+      if (remain <= 0) return;
+      // 이미 그날 신청한 사람은 빼요
+      const already = new Set(dayAct.map(v => v.name));
+      const d = new Date(dateStr + "T00:00:00");
+      const when = `${d.getMonth() + 1}/${d.getDate()} (${WEEKDAYS[d.getDay()]})`;
+      const items = [...new Set(watchers)].filter(n => !already.has(n)).map(name => ({
+        name,
+        team,
+        title: "📢 휴가 자리가 났어요",
+        body: `${when} 관심 등록한 날짜에 자리가 생겼어요 (여유 ${remain}명) · 먼저 신청하는 분이 가져가요`
+      }));
+      if (!items.length) return;
+      fetch(FILL_PUSH_URL, {
+        method: "POST",
+        mode: "no-cors",
+        headers: {
+          "Content-Type": "text/plain;charset=utf-8"
+        },
+        body: JSON.stringify({
+          secret: FILL_PUSH_SECRET,
+          items
+        })
+      }).catch(() => {});
+    }).catch(err => console.warn("빈자리 알림 확인 실패:", err));
+  } catch (err) {
+    console.warn("빈자리 알림 준비 실패:", err);
+  }
+}
+function addDaysStr_(dateStr, n) {
+  const d = new Date(dateStr + "T00:00:00");
+  d.setDate(d.getDate() + n);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
 // 🆕 PC용 떠있는 창 - 휴가확인 창과 같은 방식 (위쪽 ⋯⋯⋯를 잡고 끌어서 이동, 아래 모서리로 높이 조절)
@@ -8794,6 +9310,14 @@ function FillStatusPanel({
   const [savingDate, setSavingDate] = useState(null);
   const [bigDate, setBigDate] = useState(null); // 📤 보내기용 이미지를 만드는 날짜 (화면 밖에 그려서 사진으로 만들어요)
   const [sharingDate, setSharingDate] = useState(null);
+  // 충당 알림 받을 사람 - 전체 공개 전이면 시험 참여자(설정 문서 previewNames + 슈퍼관리자)만
+  const [fillPushAllow_, setFillPushAllow_] = useState(SUPER_ADMIN_NAMES.slice());
+  useEffect(() => {
+    waitForFirestore().then(() => window.FillAPI && window.FillAPI.getConfig()).then(cfg => {
+      if (!cfg) return;
+      setFillPushAllow_(cfg.published ? null : [...SUPER_ADMIN_NAMES, ...(cfg.previewNames || [])]);
+    }).catch(() => {});
+  }, []);
   const [shareImg, setShareImg] = useState(null); // 바로 공유가 안 될 때 보여주는 이미지 {url, file}
   const captureRef = useRef(null);
   // 충당 확인자 - 휴가 확인처럼 로그인한 본인이 먼저 나와요
@@ -9105,7 +9629,7 @@ function FillStatusPanel({
     setSavingDate(dateStr);
     const oldRows = fillDays[dateStr] && fillDays[dateStr].rows || {};
     window.FillAPI.saveDay(branch, dateStr, data).then(() => {
-      sendFillPush_(branch, dateStr, oldRows, rowsOut);
+      sendFillPush_(branch, dateStr, oldRows, rowsOut, fillPushAllow_);
       setFillDays(prev => ({
         ...prev,
         [dateStr]: data
@@ -9949,7 +10473,7 @@ function FillStatusPanel({
     style: cal.header
   }, /*#__PURE__*/React.createElement("div", {
     style: cal.headerTop
-  }, /*#__PURE__*/React.createElement("div", {
+    }, /*#__PURE__*/React.createElement("div", {
     style: cal.userName
   }, "📋 충당 현황"), /*#__PURE__*/React.createElement("div", {
     style: cal.headerBtnRow
@@ -10032,7 +10556,7 @@ function FillStatusPanel({
       padding: "10px 16px",
       lineHeight: 1.6
     }
-      }, "숫자 = 그날 휴가자 수 · 주황 \"신청\": 아직 충당 안 됐거나 운용 확인 전이에요 (확정3 = 3명 끝남) · 녹색 \"확정\": 휴가자 전원 충당·확인 + 대기도 모두 정해졌어요")), renderDetail(), renderBigView(), renderShareImg());
+  }, "숫자 = 그날 휴가자 수 · 주황 \"신청\": 아직 충당 안 됐거나 운용 확인 전이에요 (확정3 = 3명 끝남) · 녹색 \"확정\": 휴가자 전원 충당·확인 + 대기도 모두 정해졌어요")), renderDetail(), renderBigView(), renderShareImg());
 }
 function HyuchungdangAdminPanel({
   branch,
@@ -12039,4 +12563,3 @@ ReactDOM.createRoot(document.getElementById("root")).render(/*#__PURE__*/React.c
   onClose: () => window.location.reload(),
   closeLabel: "새로고침"
 }, /*#__PURE__*/React.createElement(App, null)));
-    
