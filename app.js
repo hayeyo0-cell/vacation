@@ -2002,10 +2002,9 @@ function App() {
       onSwitchUser: () => setStep("loginName"),
       onChangePin: handleChangePin
     });
-    }
+  }
   return null;
 }
-
 /* ------------------------------------------------------------------ */
 /* Firestore 준비 대기 헬퍼                                             */
 /* ------------------------------------------------------------------ */
@@ -4006,6 +4005,7 @@ function MainScreen({
       setEditingNoteId(null);
     }).catch(err => alert("메모 저장 실패: " + (err && err.message ? err.message : err)));
   };
+
   // 삭제/취소 등으로 생긴 순번 구멍 정리 - 공용 함수를 불러다 쓰고, 화면(monthMap) 갱신만 여기서 해요
   const renumberDayPriorities = (dateStr, branch) => {
     renumberDayPriorities_(dateStr, branch, freshRecords => {
@@ -8524,7 +8524,7 @@ function sendFillPush_(branch, dateStr, oldRows, newRows) {
   try {
     const team = FILL_PUSH_TEAM[branch];
     if (!FILL_PUSH_ENABLED || !team || !FILL_PUSH_URL || dateStr < todayStr()) return;
-    const real = f => !!f && !["대기", "대기휴무", "又", ""].includes(String(f).trim());
+    const real = f => !!f && !["대기", "대기확정", "대기휴무", "又", ""].includes(String(f).trim());
     const byName = rows => {
       const m = {};
       Object.values(rows || {}).forEach(r => {
@@ -8541,7 +8541,12 @@ function sendFillPush_(branch, dateStr, oldRows, newRows) {
       const of = o[name] ? String(o[name].fill || "").trim() : "";
       const nf = n[name] ? String(n[name].fill || "").trim() : "";
       if (of === nf) return;
-      if (real(nf)) items.push({
+      if (nf === "대기확정") items.push({
+        name,
+        team,
+        title: "📢 대기가 확정됐어요",
+        body: `${when} ${(n[name].label || "").trim()} → 대기 확정 (실제로 대기 근무)`.replace(/\s+/g, " ")
+      });else if (real(nf)) items.push({
         name,
         team,
         title: "📢 충당 교번이 지정됐어요",
@@ -8991,7 +8996,7 @@ function FillStatusPanel({
         r.carryFrom = pf;
       } else if (r.off) {
         r.locked = true;
-        if (pf && !["대기", "又", "대기휴무", ""].includes(pf) && !/^대/.test(pf)) {
+        if (pf && !["대기", "대기확정", "又", "대기휴무", ""].includes(pf) && !/^대/.test(pf)) {
           // 야간대기가 전날 주간을 충당했을 때만 "전일 16d 충당 · 대기휴무"
           r.fill = "대기휴무";
           r.note = `전일 ${pf} 충당`;
@@ -9024,12 +9029,14 @@ function FillStatusPanel({
         rb = diaRank(b.dia);
       return ra[0] - rb[0] || ra[1] - rb[1] || a.dia.localeCompare(b.dia);
     });
-    const isFill = f => f && !["대기", "又", "대기휴무"].includes(f);
+    const isFill = f => f && !["대기", "대기확정", "又", "대기휴무"].includes(f);
     const covered = new Set(rows.map(r => r.fill).filter(isFill));
     const needDias = needs.filter(n => !n.noNeed).map(n => n.dia);
     const missing = needDias.filter(d => !covered.has(d));
     // 모든 휴가는 운용이 휴가승인신청에서 "확인"을 눌러야 끝난 걸로 봐요 (보통 2일 전에 확인)
     const unconfirmed = needs.filter(n => !n.vacancy && !n.confirmed).map(n => n.dia || "미지정");
+    // 대기 줄은 교번을 고르거나 "대기 확정"을 골라야 충당이 끝난 걸로 봐요 (미정이 남아 있으면 확정 안 됨)
+    const undecided = rows.filter(r => r.group === "대기" && !r.off && !r.locked && (!r.fill || r.fill === "대기")).map(r => `${r.label} ${r.emp.name}`);
     // 휴가자별로 끝났는지 (충당 + 운용 확인) - "7명 중 3명 확정" 표시용
     const rowOfFill = {};
     rows.forEach(r => {
@@ -9056,7 +9063,8 @@ function FillStatusPanel({
       isFill,
       unconfirmed,
       doneCount,
-      done: recs.length > 0 && missing.length === 0 && unconfirmed.length === 0
+      undecided,
+      done: recs.length > 0 && missing.length === 0 && unconfirmed.length === 0 && undecided.length === 0
     };
   };
   const isDirty = dateStr => !!(drafts[dateStr] && Object.keys(drafts[dateStr]).length);
@@ -9109,7 +9117,7 @@ function FillStatusPanel({
         delete n[dateStr];
         return n;
       });
-      alert(day.missing.length ? `${dateStr} 저장했어요.\n아직 충당 안 된 교번: ${day.missing.join(", ")}` : `${dateStr} 저장했어요. 모두 충당됐어요 ✅`);
+      alert(day.missing.length || day.undecided.length ? `${dateStr} 저장했어요.${day.missing.length ? `\n아직 충당 안 된 교번: ${day.missing.join(", ")}` : ""}${day.undecided.length ? `\n아직 안 정한 대기: ${day.undecided.join(", ")}` : ""}` : `${dateStr} 저장했어요. 모두 충당됐어요 ✅`);
     }).catch(err => alert("저장 실패: " + (err && err.message ? err.message : err))).finally(() => setSavingDate(null));
   };
   // 🆕 테스트 정리용 - 슈퍼관리자(권재림)만 보여요. 운용 협의 후 실사용 전에 없앨 예정
@@ -9411,7 +9419,10 @@ function FillStatusPanel({
             }
           }, txt);
         } else {
-          const options = ["대기", ...day.needDias.filter((d, i) => day.needDias.indexOf(d) === i && (!coveredBy[d] || coveredBy[d] === r.key))];
+          // "대기" = 아직 안 정함(미정), "대기확정" = 이날 실제로 대기 근무 (교번앱은 그대로, 알림은 가요)
+          const options = ["대기", "대기확정", ...day.needDias.filter((d, i) => day.needDias.indexOf(d) === i && (!coveredBy[d] || coveredBy[d] === r.key))];
+          const undecided = !r.fill || r.fill === "대기";
+          const sbConfirmed = r.fill === "대기확정";
           right = /*#__PURE__*/React.createElement("select", {
             value: r.fill || "대기",
             onChange: e => {
@@ -9430,13 +9441,15 @@ function FillStatusPanel({
               flex: "none",
               padding: "6px 8px",
               fontSize: "14px",
-              color: r.fill && r.fill !== "대기" ? "#1b3a5c" : "#999",
-              fontWeight: r.fill && r.fill !== "대기" ? 800 : 400
+              color: undecided ? "#b26a00" : sbConfirmed ? "#085041" : "#1b3a5c",
+              fontWeight: undecided ? 400 : 800,
+              background: undecided ? "#FFF8EC" : sbConfirmed ? "#E1F5EE" : undefined,
+              border: undecided ? "1px dashed #EF9F27" : sbConfirmed ? "1px solid #5DCAA5" : undefined
             }
           }, options.map(o => /*#__PURE__*/React.createElement("option", {
             key: o,
             value: o
-          }, o === "대기" ? "대기" : `${o} (${nameOfDia[o] || ""})`)));
+          }, o === "대기" ? "미정 (선택 전)" : o === "대기확정" ? "✅ 대기 확정" : `${o} (${nameOfDia[o] || ""})`)));
         }
         return /*#__PURE__*/React.createElement("div", {
           key: r.key,
@@ -9459,7 +9472,14 @@ function FillStatusPanel({
           }
         }, r.emp.name), right);
       }));
-    }), fillDays[dateStr] && fillDays[dateStr].savedBy && /*#__PURE__*/React.createElement("div", {
+    }), day.recs.length > 0 && day.undecided.length > 0 && /*#__PURE__*/React.createElement("div", {
+      style: {
+        marginTop: "12px",
+        fontSize: "13px",
+        fontWeight: 700,
+        color: "#b26a00"
+      }
+    }, "⚠️ 아직 안 정한 대기: ", day.undecided.join(", "), " (교번이나 \"대기 확정\"을 골라주세요)"), fillDays[dateStr] && fillDays[dateStr].savedBy && /*#__PURE__*/React.createElement("div", {
       style: {
         display: "flex",
         alignItems: "center",
@@ -9765,7 +9785,7 @@ function FillStatusPanel({
         }
       }, title), list.map(r => {
         const isAssigned = day.isFill(r.fill);
-        const result = r.fill === "又" ? `휴가 (${r.note || ""})` : r.fill === "대기휴무" ? `대기휴무 (${r.note})` : isAssigned ? r.fill : r.fill === "대기" ? "대기" : r.off && r.code ? r.code : "-";
+        const result = r.fill === "又" ? `휴가 (${r.note || ""})` : r.fill === "대기휴무" ? `대기휴무 (${r.note})` : isAssigned ? r.fill : r.fill === "대기확정" ? "대기 확정" : r.fill === "대기" ? "미정" : r.off && r.code ? r.code : "-";
         return /*#__PURE__*/React.createElement("div", {
           key: r.key,
           style: {
@@ -9794,7 +9814,7 @@ function FillStatusPanel({
           style: {
             ...big,
             fontSize: isAssigned ? "24px" : "17px",
-            color: isAssigned ? "#c62828" : "#888"
+            color: isAssigned ? "#c62828" : r.fill === "대기확정" ? "#0F6E56" : r.fill === "대기" ? "#b26a00" : "#888"
           }
         }, isAssigned ? "→ " + result : result), isAssigned && nameOfDia[r.fill] && /*#__PURE__*/React.createElement("div", {
           style: {
@@ -10012,7 +10032,7 @@ function FillStatusPanel({
       padding: "10px 16px",
       lineHeight: 1.6
     }
-  }, "숫자 = 그날 휴가자 수 · 주황 \"신청\": 아직 충당 안 됐거나 운용 확인 전이에요 · 녹색 \"확정\": 모두 충당되고 확인까지 끝났어요")), renderDetail(), renderBigView(), renderShareImg());
+      }, "숫자 = 그날 휴가자 수 · 주황 \"신청\": 아직 충당 안 됐거나 운용 확인 전이에요 (확정3 = 3명 끝남) · 녹색 \"확정\": 휴가자 전원 충당·확인 + 대기도 모두 정해졌어요")), renderDetail(), renderBigView(), renderShareImg());
 }
 function HyuchungdangAdminPanel({
   branch,
@@ -12019,3 +12039,4 @@ ReactDOM.createRoot(document.getElementById("root")).render(/*#__PURE__*/React.c
   onClose: () => window.location.reload(),
   closeLabel: "새로고침"
 }, /*#__PURE__*/React.createElement(App, null)));
+    
