@@ -3461,6 +3461,7 @@ function MainScreen({
   const [vacancyNotice, setVacancyNotice] = useState(null); // [{date, remain}]
   // 🤝 휴가 양보 (운용 전용) - 보장휴가를 다른 사람에게 넘기면 받는 사람이 양보한 사람의 순번을 그대로 이어받아요
   const [yieldFrom, setYieldFrom] = useState(null); // 양보하는 기록
+  const [yieldPickDate, setYieldPickDate] = useState(null); // 양보 창을 연 날짜 (그날 신청자 중에서 고름)
   const [yieldToId, setYieldToId] = useState("");
   const [yieldType, setYieldType] = useState("연차");
   const [yieldBusy, setYieldBusy] = useState(false);
@@ -4866,6 +4867,10 @@ function MainScreen({
     const d = String(dia || "").trim();
     return !!d && (d.endsWith("~") || isNightShiftCode(d, currentUser.branch));
   };
+  const closeYield_ = () => {
+    setYieldFrom(null);
+    setYieldPickDate(null);
+  };
   const openYield_ = record => {
     setYieldFrom(record);
     setYieldToId("");
@@ -4910,7 +4915,7 @@ function MainScreen({
         ...prev,
         [from.date]: fresh || []
       }));
-      setYieldFrom(null);
+      closeYield_();
       // 야간·비번은 짝 날짜도 따로 양보해야 해요 (양보는 짝을 자동으로 같이 취소하지 않아요)
       const pairHint = isNightish_(from.dia) ? `\n\n🌙 야간·비번 휴가예요. ${String(from.dia).endsWith("~") ? "전날 야간" : "다음날 비번"}도 ${to.name}님에게 따로 양보 처리해 주세요.` : "";
       alert(`🤝 ${to.name}님에게 양보 처리했어요.${pairHint}`);
@@ -6201,15 +6206,7 @@ function MainScreen({
           cursor: "pointer"
         },
         onClick: () => handleStartNoteEdit(v)
-      }, v.note ? "메모수정" : "+메모"), cap && isMidManager && !cancelled && /*#__PURE__*/React.createElement("span", {
-        style: {
-          color: "#0F6E56",
-          textDecoration: "underline",
-          cursor: "pointer",
-          fontWeight: 700
-        },
-        onClick: () => openYield_(v)
-      }, "🤝 양보")))));
+      }, v.note ? "메모수정" : "+메모")))));
     })))), !isMidManager && !ghosting && (dayRecords.some(v => v.employeeId === currentUser.id && v.status !== "취소됨") ? /*#__PURE__*/React.createElement("div", {
       style: {
         textAlign: "center",
@@ -6228,6 +6225,18 @@ function MainScreen({
       style: modal.addBtn,
       onClick: () => setShowRegisterForm(true)
     }, "+ 휴가 신청")), isMidManager && /*#__PURE__*/React.createElement("button", {
+      style: {
+        ...modal.addBtn,
+        background: "#F2FBF7",
+        color: "#085041",
+        border: "2px solid #1D9E75"
+      },
+      onClick: () => {
+        setYieldFrom(null);
+        setYieldToId("");
+        setYieldPickDate(selectedDate);
+      }
+    }, "🤝 휴가 양보"), isMidManager && /*#__PURE__*/React.createElement("button", {
       style: {
         ...modal.addBtn,
         background: "#1a73e8"
@@ -6468,14 +6477,14 @@ function MainScreen({
     managers: managers,
     holidaySet: holidaySet,
     currentUser: currentUser
-  })), yieldFrom && ReactDOM.createPortal(/*#__PURE__*/React.createElement("div", {
+  })), (yieldFrom || yieldPickDate) && ReactDOM.createPortal(/*#__PURE__*/React.createElement("div", {
     style: {
       ...modal.overlay,
       alignItems: "safe center",
       justifyContent: "center",
       zIndex: 470
     },
-    onClick: () => !yieldBusy && setYieldFrom(null)
+    onClick: () => !yieldBusy && closeYield_()
   }, /*#__PURE__*/React.createElement("div", {
     style: {
       background: "#fff",
@@ -6492,14 +6501,75 @@ function MainScreen({
       fontWeight: 800,
       color: "#1b3a5c"
     }
-  }, "🤝 휴가 양보"), /*#__PURE__*/React.createElement("div", {
+  }, "🤝 휴가 양보 · ", (() => {
+    const dd = (yieldFrom ? yieldFrom.date : yieldPickDate) || "";
+    return dd ? `${parseInt(dd.slice(5, 7), 10)}/${parseInt(dd.slice(8, 10), 10)} (${weekdayShort(dd)})` : "";
+  })()), /*#__PURE__*/React.createElement("div", {
     style: {
-      fontSize: "14px",
-      color: "#333",
-      margin: "10px 0",
-      lineHeight: 1.6
+      fontSize: "13px",
+      color: "#666",
+      margin: "4px 0 12px"
     }
-  }, yieldFrom.date, " · ", /*#__PURE__*/React.createElement("b", null, yieldFrom.name), " (", yieldFrom.vacationType, ", ", yieldFrom.dia || "-", ", 순번 ", yieldFrom.priority || "-", ")", /*#__PURE__*/React.createElement("br", null), "받는 분이 이 순번을 그대로 이어받고, 양보한 분 기록은 취소로 남아요."), isNightish_(yieldFrom.dia) && /*#__PURE__*/React.createElement("div", {
+  }, "받는 분이 양보한 분의 순번을 그대로 이어받아요"), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: "13px",
+      fontWeight: 700,
+      color: "#555",
+      marginBottom: "6px"
+    }
+  }, "1. 양보하는 분 (이날 신청자)"), /*#__PURE__*/React.createElement("div", {
+    style: {
+      border: "1px solid #ddd",
+      borderRadius: "10px",
+      overflow: "hidden",
+      marginBottom: "12px",
+      maxHeight: "260px",
+      overflowY: "auto"
+    }
+  }, (() => {
+    const dd = (yieldFrom ? yieldFrom.date : yieldPickDate) || "";
+    const cands = (monthMap[dd] || []).filter(v => v.status !== "취소됨" && isCapacityType(v.vacationType)).slice().sort((a, b) => (Number(a.priority) || 999) - (Number(b.priority) || 999));
+    if (!cands.length) return /*#__PURE__*/React.createElement("div", {
+      style: {
+        padding: "12px",
+        fontSize: "13px",
+        color: "#999",
+        textAlign: "center"
+      }
+    }, "이날 보장인원 포함 신청자가 없어요");
+    return cands.map(v => {
+      const sel = yieldFrom && yieldFrom.id === v.id;
+      return /*#__PURE__*/React.createElement("div", {
+        key: v.id,
+        onClick: () => openYield_(v),
+        style: {
+          display: "flex",
+          gap: "8px",
+          padding: "9px 12px",
+          borderBottom: "1px solid #f0f0f0",
+          fontSize: "14px",
+          cursor: "pointer",
+          background: sel ? "#E1F5EE" : "#fff",
+          borderLeft: sel ? "4px solid #1D9E75" : "4px solid transparent"
+        }
+      }, /*#__PURE__*/React.createElement("span", {
+        style: {
+          color: "#888",
+          width: "18px"
+        }
+      }, v.priority || "-"), /*#__PURE__*/React.createElement("span", {
+        style: {
+          flex: 1,
+          fontWeight: sel ? 800 : 700,
+          color: sel ? "#085041" : "#222"
+        }
+      }, v.name, sel ? " ✓" : ""), /*#__PURE__*/React.createElement("span", {
+        style: {
+          color: sel ? "#085041" : "#555"
+        }
+      }, v.vacationType, " · ", v.dia || "-", isNightish_(v.dia) ? " 🌙" : ""));
+    });
+  })()), yieldFrom && isNightish_(yieldFrom.dia) && /*#__PURE__*/React.createElement("div", {
     style: {
       fontSize: "13px",
       fontWeight: 700,
@@ -6517,7 +6587,8 @@ function MainScreen({
       color: "#555",
       marginBottom: "4px"
     }
-  }, "받는 분"), /*#__PURE__*/React.createElement("select", {
+  }, "2. 받는 분"), /*#__PURE__*/React.createElement("select", {
+    disabled: !yieldFrom,
     value: yieldToId,
     onChange: e => setYieldToId(e.target.value),
     style: {
@@ -6527,7 +6598,7 @@ function MainScreen({
     }
   }, /*#__PURE__*/React.createElement("option", {
     value: ""
-  }, "선택해 주세요"), branchAllEmployees.filter(e => e.id !== yieldFrom.employeeId && !(monthMap[yieldFrom.date] || []).some(v => v.status !== "취소됨" && (v.employeeId === e.id || v.name === e.name))).slice().sort((a, b) => (a.name || "").localeCompare(b.name || "", "ko")).map(e => {
+  }, "선택해 주세요"), yieldFrom && branchAllEmployees.filter(e => e.id !== yieldFrom.employeeId && !(monthMap[yieldFrom.date] || []).some(v => v.status !== "취소됨" && (v.employeeId === e.id || v.name === e.name))).slice().sort((a, b) => (a.name || "").localeCompare(b.name || "", "ko")).map(e => {
     const c = codeForEmployeeOnDate(e.id, yieldFrom.date);
     return /*#__PURE__*/React.createElement("option", {
       key: e.id,
@@ -6540,7 +6611,8 @@ function MainScreen({
       color: "#555",
       marginBottom: "4px"
     }
-  }, "받는 분 휴가 종류"), /*#__PURE__*/React.createElement("select", {
+  }, "3. 받는 분 휴가 종류"), /*#__PURE__*/React.createElement("select", {
+    disabled: !yieldFrom,
     value: yieldType,
     onChange: e => setYieldType(e.target.value),
     style: {
@@ -6551,13 +6623,27 @@ function MainScreen({
   }, CAPACITY_TYPES.map(t => /*#__PURE__*/React.createElement("option", {
     key: t,
     value: t
-  }, t))), /*#__PURE__*/React.createElement("button", {
+  }, t))), yieldFrom && yieldToId && (() => {
+    const to = branchAllEmployees.find(e => e.id === yieldToId);
+    if (!to) return null;
+    const c = codeForEmployeeOnDate(to.id, yieldFrom.date);
+    return /*#__PURE__*/React.createElement("div", {
+      style: {
+        background: "#f4f6fa",
+        borderRadius: "8px",
+        padding: "8px 10px",
+        fontSize: "13px",
+        color: "#1b3a5c",
+        marginBottom: "12px"
+      }
+    }, yieldFrom.name, "(", yieldFrom.priority || "-", "번, ", yieldFrom.vacationType, ") → ", /*#__PURE__*/React.createElement("b", null, to.name), "(", yieldFrom.priority || "-", "번, ", yieldType, c ? `, ${c}` : "", ")");
+  })(), /*#__PURE__*/React.createElement("button", {
     style: {
       ...styles.primaryButton,
       margin: 0,
-      opacity: yieldBusy ? 0.6 : 1
+      opacity: yieldBusy || !yieldFrom || !yieldToId ? 0.6 : 1
     },
-    disabled: yieldBusy,
+    disabled: yieldBusy || !yieldFrom || !yieldToId,
     onClick: doYield_
   }, yieldBusy ? "처리 중..." : "양보 처리"), /*#__PURE__*/React.createElement("button", {
     style: {
@@ -6565,7 +6651,7 @@ function MainScreen({
       marginTop: "8px"
     },
     disabled: yieldBusy,
-    onClick: () => setYieldFrom(null)
+    onClick: closeYield_
   }, "닫기"))), document.body), vacancyNotice && /*#__PURE__*/React.createElement("div", {
     style: {
       ...modal.overlay,
