@@ -2025,7 +2025,7 @@ function weekdayShort(dateStr) {
 function formatDateHeader(dateStr) {
   const d = new Date(dateStr + "T00:00:00");
   return `${dateStr} ${WEEKDAYS[d.getDay()]}요일`;
-  }
+}
 
 // Firestore Timestamp 객체든, 캐시/저장을 거치면서 일반 객체({seconds, nanoseconds})로 바뀐 것이든,
 // 문자열/Date든 상관없이 안전하게 밀리초 값으로 변환해요. 하나라도 형태가 안 맞으면 못 구해서
@@ -3795,7 +3795,7 @@ function MainScreen({
       setAdjacentRecords({
         prev: [],
         next: []
-        });
+      });
       return;
     }
     const selectedMonth = selectedDate.slice(0, 7);
@@ -7703,7 +7703,7 @@ function LotteryApplyPanel({
     style: {
       fontWeight: 700,
       color: en.result === "당첨" ? "#1caa5c" : en.result === "낙첨" ? "#e02020" : "#888"
-      }
+    }
   }, en.result))))), /*#__PURE__*/React.createElement("button", {
     style: modal.closeBtn,
     onClick: onClose
@@ -8653,6 +8653,16 @@ function FillStatusPanel({
   const [drafts, setDrafts] = useState({}); // { 날짜: { 줄키: 고른 값 } }
   const [savingDate, setSavingDate] = useState(null);
   const [bigDate, setBigDate] = useState(null);
+  const [loadedOnce, setLoadedOnce] = useState(false); // 처음 한 번 불러온 뒤에는 달을 넘겨도 달력을 그대로 보여줘요 (스와이프가 부드럽게)
+  // 월 달력·세부창 스와이프용 (휴충당과 같은 방식)
+  const fsTouchX = useRef(null);
+  const fsGridRef = useRef(null);
+  const [fsSlideX, setFsSlideX] = useState(0);
+  const [fsSlideTr, setFsSlideTr] = useState(false);
+  const fsDayTouchX = useRef(null);
+  const fsDayRef = useRef(null);
+  const [fsDaySlideX, setFsDaySlideX] = useState(0);
+  const [fsDaySlideTr, setFsDaySlideTr] = useState(false);
   const [showNightCarry, setShowNightCarry] = useState(false); // "전날 야간 충당" 줄 펼치기 // 🆕 "이 날 크게 보기" (캡처해서 문자로 보내기용)
   const [isWide, setIsWide] = useState(typeof window !== "undefined" && window.innerWidth >= 640);
   useEffect(() => {
@@ -8686,7 +8696,10 @@ function FillStatusPanel({
         ...(next || {}),
         ...(cur || {})
       });
-    }).catch(err => alert("불러오기 실패: " + (err && err.message ? err.message : err))).finally(() => setLoading(false));
+    }).catch(err => alert("불러오기 실패: " + (err && err.message ? err.message : err))).finally(() => {
+      setLoading(false);
+      setLoadedOnce(true);
+    });
   };
   useEffect(() => {
     load(viewYear, viewMonth);
@@ -8952,29 +8965,81 @@ function FillStatusPanel({
     setSelectedDate(null);
     win.reset();
   };
-  const moveDate = delta => {
+  const moveDate = (delta, skipConfirm) => {
     if (!selectedDate) return;
     const k = addDays(selectedDate, delta);
     const y = parseInt(k.slice(0, 4), 10);
     const m = parseInt(k.slice(5, 7), 10) - 1;
     if (y !== viewYear || m !== viewMonth) {
-      if (anyDirty() && !confirm("저장하지 않은 변경이 있어요. 다른 달로 넘어갈까요?")) return;
+      if (!skipConfirm && anyDirty() && !confirm("저장하지 않은 변경이 있어요. 다른 달로 넘어갈까요?")) return;
       setDrafts({});
       setViewYear(y);
       setViewMonth(m);
     }
     setSelectedDate(k);
   };
-  // 휴대폰 - 좌우로 밀어서 하루씩 넘기기
-  const touchX = useRef(null);
-  const onTouchStart = e => {
-    touchX.current = e.touches[0].clientX;
+  // 휴대폰 - 좌우로 밀어서 넘기기 (휴충당 화면과 같은 슬라이드 효과)
+  const slideGo_ = (setX, setTr, width, dir, action) => {
+    setTr(true);
+    setX(-dir * width); // 지금 화면이 밖으로 빠져나가고
+    setTimeout(() => {
+      action();
+      setTr(false);
+      setX(dir * width); // 새 화면을 반대편 밖에 두었다가
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          setTr(true);
+          setX(0); // 안으로 밀려 들어와요
+        });
+      });
+    }, 220);
   };
-  const onTouchEnd = e => {
-    if (touchX.current == null) return;
-    const dx = e.changedTouches[0].clientX - touchX.current;
-    touchX.current = null;
-    if (Math.abs(dx) > 60) moveDate(dx < 0 ? 1 : -1);
+  const handleFsTouchStart = e => {
+    fsTouchX.current = e.touches[0].clientX;
+    setFsSlideTr(false);
+  };
+  const handleFsTouchMove = e => {
+    if (fsTouchX.current == null) return;
+    setFsSlideX(e.touches[0].clientX - fsTouchX.current);
+  };
+  const handleFsTouchEnd = () => {
+    if (fsTouchX.current == null) return;
+    fsTouchX.current = null;
+    const dx = fsSlideX;
+    if (Math.abs(dx) > 60) {
+      const dir = dx < 0 ? 1 : -1;
+      slideGo_(setFsSlideX, setFsSlideTr, fsGridRef.current ? fsGridRef.current.offsetWidth : 320, dir, () => changeMonth(dir));
+    } else {
+      setFsSlideTr(true);
+      setFsSlideX(0);
+    }
+  };
+  const handleFsDayTouchStart = e => {
+    fsDayTouchX.current = e.touches[0].clientX;
+    setFsDaySlideTr(false);
+  };
+  const handleFsDayTouchMove = e => {
+    if (fsDayTouchX.current == null) return;
+    setFsDaySlideX(e.touches[0].clientX - fsDayTouchX.current);
+  };
+  const handleFsDayTouchEnd = () => {
+    if (fsDayTouchX.current == null) return;
+    fsDayTouchX.current = null;
+    const dx = fsDaySlideX;
+    if (Math.abs(dx) > 60 && selectedDate) {
+      const dir = dx < 0 ? 1 : -1;
+      const k = addDays(selectedDate, dir);
+      const crossMonth = parseInt(k.slice(0, 4), 10) !== viewYear || parseInt(k.slice(5, 7), 10) - 1 !== viewMonth;
+      if (crossMonth && anyDirty() && !confirm("저장하지 않은 변경이 있어요. 다른 달로 넘어갈까요?")) {
+        setFsDaySlideTr(true);
+        setFsDaySlideX(0);
+        return;
+      }
+      slideGo_(setFsDaySlideX, setFsDaySlideTr, fsDayRef.current ? fsDayRef.current.offsetWidth : 320, dir, () => moveDate(dir, true));
+    } else {
+      setFsDaySlideTr(true);
+      setFsDaySlideX(0);
+    }
   };
   const tagStyle = group => ({
     fontSize: "12px",
@@ -9384,7 +9449,7 @@ function FillStatusPanel({
     onClick: () => moveDate(delta)
   }, label);
   const renderDetail = () => {
-    if (!selectedDate || loading) return null;
+    if (!selectedDate || loading && !loadedOnce) return null;
     if (isWide) {
       return renderFloatingWindow_(win, 1300, closeDetail, /*#__PURE__*/React.createElement("div", {
         style: {
@@ -9426,16 +9491,27 @@ function FillStatusPanel({
         ...modal.sheet,
         maxWidth: "480px"
       },
-      onClick: e => e.stopPropagation(),
-      onTouchStart,
-      onTouchEnd
+      onClick: e => e.stopPropagation()
     }, /*#__PURE__*/React.createElement("div", {
       style: {
         display: "flex",
         justifyContent: "space-between",
         marginBottom: "8px"
       }
-    }, navBtn("‹", -1), navBtn("›", 1)), renderDayColumn(selectedDate, true), /*#__PURE__*/React.createElement("button", {
+    }, navBtn("‹", -1), navBtn("›", 1)), /*#__PURE__*/React.createElement("div", {
+      style: {
+        overflowX: "hidden"
+      },
+      onTouchStart: handleFsDayTouchStart,
+      onTouchMove: handleFsDayTouchMove,
+      onTouchEnd: handleFsDayTouchEnd
+    }, /*#__PURE__*/React.createElement("div", {
+      ref: fsDayRef,
+      style: {
+        transform: `translateX(${fsDaySlideX}px)`,
+        transition: fsDaySlideTr ? "transform 220ms ease" : "none"
+      }
+    }, renderDayColumn(selectedDate, true))), /*#__PURE__*/React.createElement("button", {
       style: {
         ...styles.button,
         marginTop: "8px"
@@ -9490,14 +9566,28 @@ function FillStatusPanel({
     }
   }, w))), /*#__PURE__*/React.createElement("div", {
     style: cal.railDivider
-  })), loading ? /*#__PURE__*/React.createElement("div", {
+  })), loading && !loadedOnce ? /*#__PURE__*/React.createElement("div", {
     style: {
       textAlign: "center",
       color: "#aaa",
       padding: "24px"
     }
   }, "불러오는 중...") : /*#__PURE__*/React.createElement("div", {
-    style: cal.grid
+    style: {
+      overflow: "hidden",
+      width: "100%",
+      opacity: loading ? 0.6 : 1
+    },
+    onTouchStart: handleFsTouchStart,
+    onTouchMove: handleFsTouchMove,
+    onTouchEnd: handleFsTouchEnd
+  }, /*#__PURE__*/React.createElement("div", {
+    ref: fsGridRef,
+    style: {
+      ...cal.grid,
+      transform: `translateX(${fsSlideX}px)`,
+      transition: fsSlideTr ? "transform 220ms ease" : "none"
+    }
   }, cells.map((d, i) => {
     if (d === null) return /*#__PURE__*/React.createElement("div", {
       key: i,
@@ -9525,7 +9615,7 @@ function FillStatusPanel({
     }, day.done ? "확정" : "신청"), n > 0 && /*#__PURE__*/React.createElement("div", {
       style: cal.dayBadge(day.done ? "#1caa5c" : "#e08a20")
     }, n));
-  })), /*#__PURE__*/React.createElement("div", {
+  }))), /*#__PURE__*/React.createElement("div", {
     style: {
       fontSize: "12px",
       color: "#888",
