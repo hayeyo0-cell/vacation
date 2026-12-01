@@ -38,6 +38,8 @@ const TEAM_MAP = {
 // 항상 true로 자동 결정돼요 - app.js는 두 환경이 같은 파일을 공유하니, 여기서 직접 true/false를
 // 하드코딩하면 한쪽에만 맞고 다른 쪽은 틀어져요. 절대 이 줄을 손으로 true/false로 바꾸지 마세요.
 const TEST_MODE = window.APP_STORAGE_SUFFIX === "_test";
+// 🔔 교번앱 충당 푸시 실사용 여부 - true로 바꾸면 모든 경산 직원에게 "휴가앱 알림도 허용해 주세요" 안내가 떠요
+const FILL_PUSH_PUBLIC = false;
 
 // ⚠️ 3단계 스위치: true면 휴가 데이터를 예전 구조(vacations) 대신 새 구조(vacation_days)로
 // 읽고 써요. 보안규칙·색인·마이그레이션이 끝나서 이제 항상 true예요.
@@ -1982,7 +1984,7 @@ function App() {
       },
       onClick: handleForgotPin
     }, "PIN을 잊으셨나요? 관리자에게 재설정 요청"));
-    }
+  }
 
   // 메인 화면 - 날짜별 조회
   if (step === "main") {
@@ -5996,7 +5998,7 @@ function MainScreen({
         padding: "10px 0",
         color: "#e08a20",
         fontWeight: 600
-      }
+        }
     }, "🔁 휴충당 신청 완료", " ", /*#__PURE__*/React.createElement("span", {
       style: {
         color: "#e02020",
@@ -6219,7 +6221,9 @@ function MainScreen({
     managers: managers,
     holidaySet: holidaySet,
     currentUser: currentUser
-  })), !isMidManager && hyuchungdangResultsToShow.length > 0 && /*#__PURE__*/React.createElement("div", {
+  })), /*#__PURE__*/React.createElement(PushPermissionNotice, {
+    currentUser: currentUser
+  }), !isMidManager && hyuchungdangResultsToShow.length > 0 && /*#__PURE__*/React.createElement("div", {
     style: {
       ...modal.overlay,
       alignItems: "safe center",
@@ -6502,6 +6506,89 @@ function isAdminUser(user) {
 // 전부 자동으로 사라지고, 권재림님도 평소처럼 본인 소속(경산)에만 묶여요.
 const SUPER_ADMIN_CROSS_BRANCH = true;
 const SUPER_ADMIN_NAMES = ["권재림"];
+// 🔔 휴가앱 알림 허용 안내 - 휴가앱 알림이 꺼져 있으면, 같은 주소인 교번앱의 푸시 등록이 휴가앱을 열 때마다 끊겨요
+const LS_PUSH_NOTICE_LATER = "vac_push_notice_later";
+function PushPermissionNotice({
+  currentUser
+}) {
+  const [hidden, setHidden] = useState(false);
+  if (hidden || !currentUser || currentUser.branch !== "경산") return null;
+  if (!(FILL_PUSH_PUBLIC || isSuperAdminUser(currentUser))) return null;
+  if (typeof window === "undefined" || !("Notification" in window) || Notification.permission === "granted") return null;
+  try {
+    const later = parseInt(localStorage.getItem(LS_PUSH_NOTICE_LATER) || "0", 10);
+    if (later && Date.now() < later) return null;
+  } catch (_) {}
+  const later = () => {
+    try {
+      localStorage.setItem(LS_PUSH_NOTICE_LATER, String(Date.now() + 3 * 24 * 60 * 60 * 1000));
+    } catch (_) {}
+    setHidden(true);
+  };
+  const allow = () => {
+    const guide = "폰 설정 → 애플리케이션 → 휴가앱 → 알림 → 허용으로 바꿔주세요.";
+    if (Notification.permission === "denied") {
+      alert("알림이 막혀 있어요.\n" + guide);
+      return;
+    }
+    Notification.requestPermission().then(p => {
+      if (p === "granted") {
+        alert("🔔 휴가앱 알림을 허용했어요.\n교번앱에서도 설정 → 🔔 폰 알림 받기를 한 번 눌러주세요.");
+        setHidden(true);
+      } else alert("알림이 허용되지 않았어요.\n" + guide);
+    }).catch(() => alert(guide));
+  };
+  return /*#__PURE__*/React.createElement("div", {
+    style: {
+      position: "fixed",
+      left: "12px",
+      right: "12px",
+      bottom: "16px",
+      zIndex: 300,
+      maxWidth: "456px",
+      margin: "0 auto",
+      background: "#fff",
+      border: "2px solid #1b3a5c",
+      borderRadius: "14px",
+      padding: "14px",
+      boxShadow: "0 6px 20px rgba(0,0,0,0.18)"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: "15px",
+      fontWeight: 800,
+      color: "#1b3a5c",
+      marginBottom: "6px"
+    }
+  }, "🔔 휴가앱 알림도 허용해 주세요"), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: "13px",
+      color: "#555",
+      lineHeight: 1.6
+    }
+  }, "교번앱 충당 알림을 받으려면 휴가앱 알림도 켜져 있어야 해요. 같은 주소를 쓰는 앱이라, 휴가앱 알림이 꺼져 있으면 휴가앱을 열 때 교번앱 알림이 끊겨요."), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      gap: "8px",
+      marginTop: "10px"
+    }
+  }, /*#__PURE__*/React.createElement("button", {
+    style: {
+      ...styles.primaryButton,
+      margin: 0,
+      flex: 1
+    },
+    onClick: allow
+  }, "알림 허용"), /*#__PURE__*/React.createElement("button", {
+    style: {
+      ...styles.button,
+      margin: 0,
+      width: "auto",
+      padding: "0 16px"
+    },
+    onClick: later
+  }, "나중에")));
+}
 function isSuperAdminUser(user) {
   if (!SUPER_ADMIN_CROSS_BRANCH) return false;
   if (!user) return false;
@@ -6642,6 +6729,11 @@ const GUIDE_ITEMS = [{
   q: "PIN을 잊었어요.",
   a: ["로그인 화면의 **PIN을 잊으셨나요? 관리자에게 재설정 요청**을 눌러주세요. 관리자에게 따로 연락하지 않아도 앱으로 알림이 가요.", "관리자가 확인한 뒤 앱을 다시 열고 같은 버튼(또는 **관리자가 확인했는지 보기**)을 누르면 **새 PIN**을 정할 수 있어요.", "• **쓰던 폰**에서 요청했으면 새 PIN을 정하면 **바로 사용**할 수 있어요.", "• **새 폰**에서 요청했으면 새 PIN을 정한 뒤 **관리자 승인을 한 번 더** 받아요.", "휴가 기록은 지워지지 않고 그대로 남아 있어요."]
 }];
+// 🔔 실사용 전환 때 true로 - 모두에게 "휴가앱 알림 허용" 안내와 사용법 항목이 보여요 (지금은 권재림만 안내가 떠요)
+if (FILL_PUSH_PUBLIC) GUIDE_ITEMS.push({
+  q: "교번앱 충당 알림이 안 와요.",
+  a: ["휴가앱과 교번앱은 같은 주소를 쓰는 앱이라, **두 앱 모두 알림이 허용돼 있어야** 충당 알림이 와요.", "휴가앱 알림이 꺼져 있으면 휴가앱을 열 때 교번앱 알림 등록이 끊겨요.", "• 폰 **설정 → 애플리케이션 → 휴가앱 → 알림 → 허용**", "• 교번앱도 같은 곳에서 알림을 허용하고, 교번앱 **설정 → 🔔 폰 알림 받기**를 한 번 눌러주세요."]
+});
 
 // "**굵게**" 표시를 실제 굵은 글씨로 바꿔요
 function renderGuideText_(text) {
@@ -7934,6 +8026,7 @@ function LotteryAdminPanel({
     setDrawing(event.id);
     try {
       const entries = (entriesByEvent[event.id] || []).filter(en => en.result === "대기중");
+
       // 1) 날짜별 현재 여유 인원(정원) 계산 + 그 날짜 응모자를 무작위 순서로 섞어서 대기열 구성
       const capacityLeft = {};
       const activeCapacityCountByDate = {};
@@ -9905,7 +9998,7 @@ function HyuchungdangAdminPanel({
   const now = new Date();
   const [viewYear, setViewYear] = useState(now.getFullYear());
   const [viewMonth, setViewMonth] = useState(now.getMonth()); // 0-indexed
-  const [allRequests, setAllRequests] = useState([]); // 이 소속의 전체 휴충당 신청(모든 상태)
+const [allRequests, setAllRequests] = useState([]); // 이 소속의 전체 휴충당 신청(모든 상태)
   const [loading, setLoading] = useState(true);
   const [selectedDate, setSelectedDate] = useState(null); // 상세 팝업용
   const [editingConfirmId, setEditingConfirmId] = useState(null); // 확인자 재수정 중인 신청 id
