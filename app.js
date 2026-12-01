@@ -8774,7 +8774,8 @@ function FillStatusPanel({
         name: r.name,
         type: r.vacationType,
         noNeed: noNeed(dia),
-        rest: isRestDia(dia)
+        rest: isRestDia(dia),
+        confirmed: !!r.confirmedBy
       };
     }).sort((a, b) => {
       const ra = diaRank(a.dia),
@@ -8892,6 +8893,8 @@ function FillStatusPanel({
     const covered = new Set(rows.map(r => r.fill).filter(isFill));
     const needDias = needs.filter(n => !n.noNeed).map(n => n.dia);
     const missing = needDias.filter(d => !covered.has(d));
+    // 모든 휴가는 운용이 휴가승인신청에서 "확인"을 눌러야 끝난 걸로 봐요 (보통 2일 전에 확인)
+    const unconfirmed = needs.filter(n => !n.vacancy && !n.confirmed).map(n => n.dia || "미지정");
     return {
       recs,
       needs,
@@ -8900,7 +8903,8 @@ function FillStatusPanel({
       missing,
       covered,
       isFill,
-      done: recs.length > 0 && missing.length === 0
+      unconfirmed,
+      done: recs.length > 0 && missing.length === 0 && unconfirmed.length === 0
     };
   };
   const isDirty = dateStr => !!(drafts[dateStr] && Object.keys(drafts[dateStr]).length);
@@ -9156,7 +9160,7 @@ function FillStatusPanel({
       });
       const usedVacancy = new Set();
       const line = (key, dia, text, extra, state) => {
-        const color = state === "gray" ? "#888" : state === "ok" ? "#1b3a5c" : "#c62828";
+        const color = state === "wait" ? "#b26a00" : state === "gray" ? "#888" : state === "ok" ? "#1b3a5c" : "#c62828";
         return /*#__PURE__*/React.createElement("div", {
           key,
           style: {
@@ -9171,7 +9175,7 @@ function FillStatusPanel({
           style: {
             fontWeight: 800,
             minWidth: "40px",
-            color: state === "gray" ? "#888" : state === "ok" ? "#185FA5" : "#c62828",
+            color: state === "wait" ? "#b26a00" : state === "gray" ? "#888" : state === "ok" ? "#185FA5" : "#c62828",
             whiteSpace: "nowrap"
           }
         }, dia || "-"), /*#__PURE__*/React.createElement("span", {
@@ -9188,17 +9192,18 @@ function FillStatusPanel({
           style: {
             fontSize: "12px",
             fontWeight: 800,
-            color: state === "gray" ? "#888" : state === "ok" ? "#0F6E56" : "#c62828",
+            color: state === "wait" ? "#b26a00" : state === "gray" ? "#888" : state === "ok" ? "#0F6E56" : "#c62828",
             whiteSpace: "nowrap"
           }
-        }, state === "gray" ? "又" : state === "ok" ? "✓" : "미충당"));
+        }, state === "wait" ? "확인 전" : state === "gray" ? "又" : state === "ok" ? "✓" : "미충당"));
       };
       const out = [];
       day.needs.forEach((n, i) => {
         if (n.vacancy) return;
         const fr = !n.noNeed ? rowByFill[n.dia] : null;
         const vac = fr && fr.nightCarry ? vacancyOf[fr.emp.name] : null;
-        let state = n.noNeed && !n.rest ? "gray" : fr || n.rest ? "ok" : "miss";
+        let state = n.noNeed && !n.confirmed ? "wait" : n.noNeed && !n.rest ? "gray" : fr || n.rest ? "ok" : "miss";
+        const notConfirmed = !n.confirmed;
         let extra = null;
         // 비번을 전날 야간 충당자가 이어서 하면 누가 하는지 적어요 (대4~·휴·일반 교번 모두)
         if (fr && fr.nightCarry) extra = `${fr.label} ${fr.emp.name} (전일 ${fr.carryFrom} 충당)`;
@@ -9207,6 +9212,8 @@ function FillStatusPanel({
           // 그 사람 원래 교번(예: 15d)이 비면, 그걸 채워야 ✓
           state = rowByFill[vac.dia] ? "ok" : "miss";
         }
+        // 충당은 됐어도 운용 확인 전이면 "확인 전"
+        if (state === "ok" && notConfirmed) state = "wait";
         out.push(line("n" + i, n.dia, `${n.name} (${n.type})`, extra, state));
       });
       // 비번 휴가 기록 없이 비게 된 교번이 있으면 맨 아래에
@@ -9626,13 +9633,13 @@ function FillStatusPanel({
       style: cal.dayNum(getDayType(key, holidaySet))
     }, d), /*#__PURE__*/React.createElement("div", {
       style: cal.dayDivider
-    }), n > 0 && /*#__PURE__*/React.createElement("div", {
+    }), /*#__PURE__*/React.createElement("div", {
       style: {
         fontSize: "11px",
         color: "#aaa"
       }
-    }, day.done ? "확정" : "신청"), n > 0 && /*#__PURE__*/React.createElement("div", {
-      style: cal.dayBadge(day.done ? "#1caa5c" : "#e08a20")
+    }, n > 0 && day.done ? "확정" : "신청"), /*#__PURE__*/React.createElement("div", {
+      style: cal.dayBadge(n === 0 ? "#b8bec6" : day.done ? "#1caa5c" : "#e08a20")
     }, n));
   }))), /*#__PURE__*/React.createElement("div", {
     style: {
@@ -9641,7 +9648,7 @@ function FillStatusPanel({
       padding: "10px 16px",
       lineHeight: 1.6
     }
-  }, "숫자 = 그날 휴가자 수 · 주황 \"신청\": 아직 충당 안 된 교번이 있어요 · 녹색 \"확정\": 모두 충당됐어요")), renderDetail(), renderBigView());
+  }, "숫자 = 그날 휴가자 수 · 주황 \"신청\": 아직 충당 안 됐거나 운용 확인 전이에요 · 녹색 \"확정\": 모두 충당되고 확인까지 끝났어요")), renderDetail(), renderBigView());
 }
 function HyuchungdangAdminPanel({
   branch,
