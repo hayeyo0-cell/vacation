@@ -9247,7 +9247,7 @@ function FillStatusPanel({
       }, foldable ? `${folded ? "▶" : "▼"} ${title} ${list.length}명${folded ? " · 눌러서 보기" : ""}` : title), !folded && list.map(r => {
         let right;
         if (r.locked) {
-          const txt = r.fill === "又" ? `又 · ${r.note || ""}` : r.fill === "대기휴무" ? `${r.note} · 대기휴무` : r.fill ? `${r.fill}${nameOfDia[r.fill] ? ` (${nameOfDia[r.fill]})` : ""}` : "-";
+          const txt = r.fill === "又" ? `又 · ${r.note || ""}` : r.fill === "대기휴무" ? `${r.note} · 대기휴무` : r.fill ? `${r.fill}${nameOfDia[r.fill] ? ` (${nameOfDia[r.fill]})` : ""}` : r.off && r.code ? r.code : "-"; // 야간대기 비번(대4~)이 전날 충당 없이 대기만 했으면 그대로 "대4~"
           right = /*#__PURE__*/React.createElement("div", {
             style: {
               fontSize: "13px",
@@ -9407,7 +9407,7 @@ function FillStatusPanel({
         }
       }, title), list.map(r => {
         const isAssigned = day.isFill(r.fill);
-        const result = r.fill === "又" ? `휴가 (${r.note || ""})` : r.fill === "대기휴무" ? `대기휴무 (${r.note})` : isAssigned ? r.fill : r.fill === "대기" ? "대기" : "-";
+        const result = r.fill === "又" ? `휴가 (${r.note || ""})` : r.fill === "대기휴무" ? `대기휴무 (${r.note})` : isAssigned ? r.fill : r.fill === "대기" ? "대기" : r.off && r.code ? r.code : "-";
         return /*#__PURE__*/React.createElement("div", {
           key: r.key,
           style: {
