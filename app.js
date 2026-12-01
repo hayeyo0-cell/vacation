@@ -9226,6 +9226,74 @@ function sendFillPush_(branch, dateStr, oldRows, newRows, allowNames) {
   }
 }
 
+// 🔄 교번변경 알림 - 저장 전후로 바뀐 교번이 달라진 사람에게만
+function changeMap_(list) {
+  const m = {};
+  (list || []).forEach(c => {
+    if (!c || !c.a) return;
+    if (c.type === "swap" && c.b) {
+      m[c.a.name] = {
+        to: c.b.code,
+        from: c.a.code,
+        withName: c.b.name
+      };
+      m[c.b.name] = {
+        to: c.a.code,
+        from: c.b.code,
+        withName: c.a.name
+      };
+    } else if (c.type === "set") m[c.a.name] = {
+      to: c.to,
+      from: c.a.code,
+      withName: ""
+    };
+  });
+  return m;
+}
+function sendChangePush_(branch, dateStr, oldList, newList, allowNames) {
+  try {
+    const team = FILL_PUSH_TEAM[branch];
+    if (!FILL_PUSH_ENABLED || !team || !FILL_PUSH_URL || dateStr < todayStr()) return;
+    const o = changeMap_(oldList),
+      n = changeMap_(newList);
+    const d = new Date(dateStr + "T00:00:00");
+    const when = `${d.getMonth() + 1}/${d.getDate()} (${WEEKDAYS[d.getDay()]})`;
+    const items = [];
+    Object.keys(n).forEach(name => {
+      const a = n[name],
+        b = o[name];
+      if (b && b.to === a.to) return;
+      items.push({
+        name,
+        team,
+        title: "📢 교번이 변경됐어요",
+        body: `${when} ${a.from} → ${a.to}${a.withName ? ` (${a.withName}님과 맞바꿈)` : ""}`
+      });
+    });
+    Object.keys(o).forEach(name => {
+      if (n[name]) return;
+      items.push({
+        name,
+        team,
+        title: "📢 교번변경이 취소됐어요",
+        body: `${when} ${o[name].to} → 원래 교번 ${o[name].from}`
+      });
+    });
+    const sendItems = allowNames ? items.filter(it => allowNames.includes(it.name)) : items;
+    if (!sendItems.length) return;
+    fetch(FILL_PUSH_URL, {
+      method: "POST",
+      mode: "no-cors",
+      headers: {
+        "Content-Type": "text/plain;charset=utf-8"
+      },
+      body: JSON.stringify({
+        secret: FILL_PUSH_SECRET,
+        items: sendItems
+      })
+    }).catch(() => {});
+  } catch (_) {}
+}
 // 🔔 관심 날짜 빈자리 알림 ─────────────────────────────────────────
 // 보장인원이 다 찬 날짜에 "자리 나면 알려주기"를 해두면, 누군가 취소해서 자리가 생길 때
 // 관심 등록한 모두에게 동시에 폰 알림을 보내요 (먼저 신청한 사람이 가져가요). 휴가앱을 열 때도 팝업으로 알려줘요.
@@ -9597,6 +9665,15 @@ function FillStatusPanel({
   const [loading, setLoading] = useState(true);
   const [selectedDate, setSelectedDate] = useState(null);
   const [drafts, setDrafts] = useState({}); // { 날짜: { 줄키: 고른 값 } }
+  // 🔄 교번변경 입력창 { date, type: "swap"|"set", a, b, to }
+  const [changeForm, setChangeForm] = useState(null);
+  const setChangesDraft_ = (dateStr, list) => setDrafts(prev => ({
+    ...prev,
+    [dateStr]: {
+      ...(prev[dateStr] || {}),
+      __changes: list
+    }
+  }));
   const [savingDate, setSavingDate] = useState(null);
   const [bigDate, setBigDate] = useState(null); // 📤 보내기용 이미지를 만드는 날짜 (화면 밖에 그려서 사진으로 만들어요)
   const [sharingDate, setSharingDate] = useState(null);
@@ -9703,6 +9780,16 @@ function FillStatusPanel({
     const draft = useDraft && drafts[dateStr] || {};
     const recs = sortRecordsForDisplay(vacs.filter(r => r.date === dateStr));
     const sCodes = S_CODE_MAP[branch] && S_CODE_MAP[branch][getDayType(dateStr, holidaySet)] || [];
+    // 🔄 그날 교번변경 (운용이 입력) - 충당보다 먼저 적용해요. 저장 전 고치는 중이면 그 값으로.
+    const changes = draft.__changes !== undefined ? draft.__changes : fillDays[dateStr] && Array.isArray(fillDays[dateStr].changes) ? fillDays[dateStr].changes : [];
+    const changedCode = {}; // 이름 → 바뀐 교번
+    changes.forEach(c => {
+      if (!c || !c.a) return;
+      if (c.type === "swap" && c.b) {
+        changedCode[c.a.name] = c.b.code;
+        changedCode[c.b.name] = c.a.code;
+      } else if (c.type === "set") changedCode[c.a.name] = c.to;
+    });
     const vacByName = {};
     recs.forEach(r => {
       vacByName[r.name] = r;
@@ -9722,7 +9809,7 @@ function FillStatusPanel({
       return [5, n];
     };
     let needs = recs.map(r => {
-      const dia = String(r.dia || "").trim();
+      const dia = String(changedCode[r.name] || r.dia || "").trim();
       return {
         dia,
         name: r.name,
@@ -9738,7 +9825,7 @@ function FillStatusPanel({
     });
     const people = branchEmployees.map(e => ({
       emp: e,
-      code: codeOn(e, dateStr)
+      code: changedCode[e.name] || codeOn(e, dateStr)
     }));
     const saved = fillDays[dateStr] && fillDays[dateStr].rows || {};
     // 전날 누가 무엇을 충당했는지 - 저장 안 한 전날 선택(3열 화면에서 고르는 중인 값)까지 바로 반영해요
@@ -9878,6 +9965,7 @@ function FillStatusPanel({
       unconfirmed,
       doneCount,
       undecided,
+      changes,
       done: recs.length > 0 && missing.length === 0 && unconfirmed.length === 0 && undecided.length === 0
     };
   };
@@ -9910,6 +9998,7 @@ function FillStatusPanel({
     });
     const data = {
       rows: rowsOut,
+      changes: day.changes || [],
       missing: day.missing,
       savedAt: new Date().toISOString(),
       savedBy: confirmerOf(dateStr),
@@ -9920,6 +10009,7 @@ function FillStatusPanel({
     const oldRows = fillDays[dateStr] && fillDays[dateStr].rows || {};
     window.FillAPI.saveDay(branch, dateStr, data).then(() => {
       sendFillPush_(branch, dateStr, oldRows, rowsOut, fillPushAllow_);
+      sendChangePush_(branch, dateStr, fillDays[dateStr] && fillDays[dateStr].changes || [], data.changes, fillPushAllow_);
       setFillDays(prev => ({
         ...prev,
         [dateStr]: data
@@ -10053,6 +10143,212 @@ function FillStatusPanel({
   });
 
   // 하루치 칸 (휴대폰은 이것 하나, PC는 전날·당일·다음날 3개)
+  // 🔄 교번변경 칸 - 평소엔 "+ 교번변경 추가" 버튼만, 입력하면 목록으로
+  const renderChanges_ = (dateStr, day) => {
+    const list = day.changes || [];
+    const form = changeForm && changeForm.date === dateStr ? changeForm : null;
+    const opts = branchEmployees.map(e => ({
+      name: e.name,
+      code: codeOn(e, dateStr)
+    })).filter(x => x.code).sort((x, y) => x.name.localeCompare(y.name, "ko"));
+    const used = new Set();
+    list.forEach(c => {
+      if (c.a) used.add(c.a.name);
+      if (c.b) used.add(c.b.name);
+    });
+    const codeOfName = nm => (opts.find(o => o.name === nm) || {}).code || "";
+    const sel = (value, onChange, exclude) => /*#__PURE__*/React.createElement("select", {
+      value: value,
+      onChange: e => onChange(e.target.value),
+      style: {
+        ...modal.input,
+        width: "100%",
+        padding: "6px 8px",
+        fontSize: "14px",
+        marginBottom: "6px"
+      }
+    }, /*#__PURE__*/React.createElement("option", {
+      value: ""
+    }, "사람 선택"), opts.filter(o => !used.has(o.name) && o.name !== exclude).map(o => /*#__PURE__*/React.createElement("option", {
+      key: o.name,
+      value: o.name
+    }, o.name, " (", o.code, ")")));
+    const addChange = () => {
+      const a = form.a,
+        b = form.b,
+        to = String(form.to || "").trim();
+      if (!a) return alert("사람을 골라주세요.");
+      let item;
+      if (form.type === "swap") {
+        if (!b) return alert("맞바꿀 두 번째 사람을 골라주세요.");
+        item = {
+          type: "swap",
+          a: {
+            name: a,
+            code: codeOfName(a)
+          },
+          b: {
+            name: b,
+            code: codeOfName(b)
+          }
+        };
+      } else {
+        if (!to) return alert("바꿀 교번을 골라주세요.");
+        item = {
+          type: "set",
+          a: {
+            name: a,
+            code: codeOfName(a)
+          },
+          to
+        };
+      }
+      setChangesDraft_(dateStr, [...list, item]);
+      setChangeForm(null);
+    };
+    const allCodes = [...new Set([...opts.map(o => o.code), "임시1", "임시2", "임시3", "임시4"])];
+    return /*#__PURE__*/React.createElement("div", {
+      style: {
+        marginTop: "12px"
+      }
+    }, list.length > 0 && /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: "14px",
+        fontWeight: 800,
+        color: "#185FA5",
+        marginBottom: "6px"
+      }
+    }, "🔄 교번변경 ", list.length, "건"), list.map((c, i) => /*#__PURE__*/React.createElement("div", {
+      key: i,
+      style: {
+        display: "flex",
+        alignItems: "center",
+        gap: "8px",
+        padding: "7px 10px",
+        background: "#E6F1FB",
+        borderRadius: "8px",
+        marginBottom: "5px",
+        fontSize: "14px",
+        color: "#0C447C"
+      }
+    }, /*#__PURE__*/React.createElement("span", {
+      style: {
+        flex: 1
+      }
+    }, /*#__PURE__*/React.createElement("b", null, c.a.name), " ", c.a.code, c.type === "swap" ? /*#__PURE__*/React.createElement(React.Fragment, null, " ⇄ ", /*#__PURE__*/React.createElement("b", null, c.b.name), " ", c.b.code) : ` → ${c.to}`), /*#__PURE__*/React.createElement("span", {
+      style: {
+        color: "#c62828",
+        cursor: "pointer",
+        fontWeight: 800,
+        padding: "0 4px"
+      },
+      onClick: () => {
+        if (confirm("이 교번변경을 지울까요? (저장해야 반영돼요)")) setChangesDraft_(dateStr, list.filter((_, j) => j !== i));
+      }
+    }, "✕"))), form ? /*#__PURE__*/React.createElement("div", {
+      style: {
+        border: "1px solid #85B7EB",
+        borderRadius: "10px",
+        padding: "10px",
+        background: "#fff"
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        gap: "6px",
+        marginBottom: "8px"
+      }
+    }, [["swap", "⇄ 두 사람 맞바꾸기"], ["set", "→ 한 사람만 변경"]].map(([t, l]) => /*#__PURE__*/React.createElement("div", {
+      key: t,
+      onClick: () => setChangeForm({
+        ...form,
+        type: t
+      }),
+      style: {
+        flex: 1,
+        textAlign: "center",
+        padding: "7px",
+        borderRadius: "8px",
+        fontSize: "13px",
+        fontWeight: form.type === t ? 800 : 400,
+        cursor: "pointer",
+        background: form.type === t ? "#E6F1FB" : "#f4f5f7",
+        border: form.type === t ? "2px solid #378ADD" : "1px solid #ddd",
+        color: form.type === t ? "#0C447C" : "#555"
+      }
+    }, l))), sel(form.a || "", v => setChangeForm({
+      ...form,
+      a: v
+    }), form.b), form.type === "swap" ? sel(form.b || "", v => setChangeForm({
+      ...form,
+      b: v
+    }), form.a) : /*#__PURE__*/React.createElement("select", {
+      value: form.to || "",
+      onChange: e => setChangeForm({
+        ...form,
+        to: e.target.value
+      }),
+      style: {
+        ...modal.input,
+        width: "100%",
+        padding: "6px 8px",
+        fontSize: "14px",
+        marginBottom: "6px"
+      }
+    }, /*#__PURE__*/React.createElement("option", {
+      value: ""
+    }, "바꿀 교번 선택"), allCodes.filter(c => c !== codeOfName(form.a)).map(c => /*#__PURE__*/React.createElement("option", {
+      key: c,
+      value: c
+    }, c))), form.a && (form.type === "swap" ? form.b : form.to) && /*#__PURE__*/React.createElement("div", {
+      style: {
+        background: "#f4f6fa",
+        borderRadius: "8px",
+        padding: "6px 8px",
+        fontSize: "13px",
+        color: "#1b3a5c",
+        marginBottom: "6px"
+      }
+    }, form.type === "swap" ? `${form.a} ${codeOfName(form.a)} → ${codeOfName(form.b)} · ${form.b} ${codeOfName(form.b)} → ${codeOfName(form.a)}` : `${form.a} ${codeOfName(form.a)} → ${form.to}`), /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        gap: "6px"
+      }
+    }, /*#__PURE__*/React.createElement("button", {
+      style: {
+        ...styles.primaryButton,
+        margin: 0,
+        flex: 1,
+        background: "#185FA5"
+      },
+      onClick: addChange
+    }, "추가"), /*#__PURE__*/React.createElement("button", {
+      style: {
+        ...styles.button,
+        margin: 0,
+        flex: 1
+      },
+      onClick: () => setChangeForm(null)
+    }, "닫기"))) : /*#__PURE__*/React.createElement("div", {
+      onClick: () => setChangeForm({
+        date: dateStr,
+        type: "swap",
+        a: "",
+        b: "",
+        to: ""
+      }),
+      style: {
+        border: "1px dashed #85B7EB",
+        borderRadius: "10px",
+        padding: "8px",
+        textAlign: "center",
+        fontSize: "13px",
+        fontWeight: 800,
+        color: "#185FA5",
+        cursor: "pointer"
+      }
+    }, "🔄 + 교번변경 추가 (해당 있을 때만)"));
+  };
   const renderDayColumn = (dateStr, isMain) => {
     const day = buildDay(dateStr, true);
     const headerColor = dateHeaderColor(dateStr, holidaySet);
@@ -10286,7 +10582,7 @@ function FillStatusPanel({
           }
         }, r.emp.name), right);
       }));
-    }), day.recs.length > 0 && day.undecided.length > 0 && /*#__PURE__*/React.createElement("div", {
+    }), renderChanges_(dateStr, day), day.recs.length > 0 && day.undecided.length > 0 && /*#__PURE__*/React.createElement("div", {
       style: {
         marginTop: "12px",
         fontSize: "13px",
@@ -10647,7 +10943,25 @@ function FillStatusPanel({
         fontSize: "16px",
         fontWeight: 800
       }
-    }, "미충당: ", day.missing.join(", ")), savedInfo.savedBy && !isDirty(bigDate) && /*#__PURE__*/React.createElement("div", {
+    }, "미충당: ", day.missing.join(", ")), (day.changes || []).length > 0 && /*#__PURE__*/React.createElement("div", {
+      style: {
+        marginTop: "14px"
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: "16px",
+        fontWeight: 800,
+        color: "#185FA5",
+        marginBottom: "4px"
+      }
+    }, "🔄 교번변경"), day.changes.map((c, i) => /*#__PURE__*/React.createElement("div", {
+      key: i,
+      style: {
+        fontSize: "17px",
+        color: "#0C447C",
+        padding: "3px 0"
+      }
+    }, /*#__PURE__*/React.createElement("b", null, c.a.name), " ", c.a.code, c.type === "swap" ? /*#__PURE__*/React.createElement(React.Fragment, null, " ⇄ ", /*#__PURE__*/React.createElement("b", null, c.b.name), " ", c.b.code) : ` → ${c.to}`))), savedInfo.savedBy && !isDirty(bigDate) && /*#__PURE__*/React.createElement("div", {
       style: {
         marginTop: "16px",
         padding: "10px 12px",
