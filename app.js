@@ -6216,6 +6216,7 @@ function MainScreen({
     branch: currentUser.branch,
     onClose: closeModal,
     employees: employees,
+    managers: managers,
     holidaySet: holidaySet,
     currentUser: currentUser
   })), !isMidManager && hyuchungdangResultsToShow.length > 0 && /*#__PURE__*/React.createElement("div", {
@@ -8650,6 +8651,7 @@ function renderFloatingWindow_(win, width, onClose, children, headerExtra) {
 function FillStatusPanel({
   branch,
   employees,
+  managers,
   holidaySet,
   currentUser,
   onClose
@@ -8665,7 +8667,20 @@ function FillStatusPanel({
   const [selectedDate, setSelectedDate] = useState(null);
   const [drafts, setDrafts] = useState({}); // { 날짜: { 줄키: 고른 값 } }
   const [savingDate, setSavingDate] = useState(null);
-  const [bigDate, setBigDate] = useState(null);
+  const [bigDate, setBigDate] = useState(null); // 📤 보내기용 이미지를 만드는 날짜 (화면 밖에 그려서 사진으로 만들어요)
+  const [sharingDate, setSharingDate] = useState(null);
+  const [shareImg, setShareImg] = useState(null); // 바로 공유가 안 될 때 보여주는 이미지 {url, file}
+  const captureRef = useRef(null);
+  // 충당 확인자 - 휴가 확인처럼 로그인한 본인이 먼저 나와요
+  const [confirmerByDate, setConfirmerByDate] = useState({});
+  const confirmerNames = [currentUser.name, ...(managers || []).filter(m => m.branch === branch).map(m => m.name).sort((a, b) => a.localeCompare(b, "ko"))].filter((n, i, arr) => n && arr.indexOf(n) === i);
+  const confirmerOf = d => confirmerByDate[d] || currentUser.name;
+  const fmtStamp_ = iso => {
+    if (!iso) return "";
+    const t = new Date(iso);
+    if (isNaN(t.getTime())) return "";
+    return `${pad2(t.getMonth() + 1)}/${pad2(t.getDate())} ${pad2(t.getHours())}:${pad2(t.getMinutes())}`;
+  };
   const hyuCacheRef = useRef(null);
   const [loadedOnce, setLoadedOnce] = useState(false); // 처음 한 번 불러온 뒤에는 달을 넘겨도 달력을 그대로 보여줘요 (스와이프가 부드럽게)
   // 월 달력·세부창 스와이프용 (휴충당과 같은 방식)
@@ -8955,7 +8970,9 @@ function FillStatusPanel({
       rows: rowsOut,
       missing: day.missing,
       savedAt: new Date().toISOString(),
-      savedBy: currentUser.name
+      savedBy: confirmerOf(dateStr),
+      // 실제로 저장 버튼을 누른 사람 (확인자를 다른 운용원으로 골랐을 때도 남겨둬요)
+      savedByUser: currentUser.name
     };
     setSavingDate(dateStr);
     const oldRows = fillDays[dateStr] && fillDays[dateStr].rows || {};
@@ -9322,10 +9339,70 @@ function FillStatusPanel({
           }
         }, r.emp.name), right);
       }));
-    }), /*#__PURE__*/React.createElement("button", {
+    }), fillDays[dateStr] && fillDays[dateStr].savedBy && /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        alignItems: "center",
+        gap: "8px",
+        marginTop: "14px",
+        padding: "10px 12px",
+        background: "#E1F5EE",
+        borderRadius: "10px"
+      }
+    }, /*#__PURE__*/React.createElement("span", {
+      style: {
+        flex: 1,
+        fontSize: "15px",
+        fontWeight: 800,
+        color: "#085041"
+      }
+    }, "✅ 충당 확인 · ", fillDays[dateStr].savedBy), /*#__PURE__*/React.createElement("span", {
+      style: {
+        fontSize: "12px",
+        color: "#0F6E56"
+      }
+    }, fmtStamp_(fillDays[dateStr].savedAt))), /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        alignItems: "center",
+        gap: "8px",
+        marginTop: "8px",
+        padding: "8px 12px",
+        background: "#f4f5f7",
+        borderRadius: "10px"
+      }
+    }, /*#__PURE__*/React.createElement("span", {
+      style: {
+        flex: 1,
+        fontSize: "14px",
+        fontWeight: 800,
+        color: "#1b3a5c"
+      }
+    }, "충당 확인자"), /*#__PURE__*/React.createElement("select", {
+      value: confirmerOf(dateStr),
+      onChange: e => {
+        const val = e.target.value;
+        setConfirmerByDate(prev => ({
+          ...prev,
+          [dateStr]: val
+        }));
+      },
+      style: {
+        ...modal.input,
+        width: "130px",
+        flex: "none",
+        padding: "6px 8px",
+        fontSize: "14px",
+        fontWeight: 800,
+        color: "#1b3a5c"
+      }
+    }, confirmerNames.map(n => /*#__PURE__*/React.createElement("option", {
+      key: n,
+      value: n
+    }, n)))), /*#__PURE__*/React.createElement("button", {
       style: {
         ...styles.primaryButton,
-        marginTop: "14px",
+        marginTop: "10px",
         opacity: saving ? 0.6 : 1
       },
       disabled: saving,
@@ -9333,10 +9410,12 @@ function FillStatusPanel({
     }, saving ? "저장 중..." : isDirty(dateStr) ? "저장 (교번앱에 반영) •" : "저장 (교번앱에 반영)"), /*#__PURE__*/React.createElement("button", {
       style: {
         ...styles.button,
-        marginTop: "8px"
+        marginTop: "8px",
+        opacity: sharingDate ? 0.6 : 1
       },
-      onClick: () => setBigDate(dateStr)
-    }, "🔍 이 날 크게 보기 (캡처용)"), canClearFill && fillDays[dateStr] && /*#__PURE__*/React.createElement("button", {
+      disabled: !!sharingDate,
+      onClick: () => handleShare(dateStr)
+    }, sharingDate === dateStr ? "이미지 만드는 중..." : "📤 충당 내역 보내기 (카톡·문자)"), canClearFill && fillDays[dateStr] && /*#__PURE__*/React.createElement("button", {
       style: {
         ...styles.button,
         marginTop: "8px",
@@ -9347,7 +9426,145 @@ function FillStatusPanel({
     }, "🗑️ 이 날 충당 기록 지우기 (테스트용)")));
   };
 
-  // 🆕 이 날 크게 보기 - 충당 내역만 큼직하게 정리해서, 사진 찍어 문자로 보내기 좋게
+  // 📤 충당 내역 보내기 - 그날 충당표를 이미지로 만들어 폰 공유창(카톡·문자 등)을 바로 열어요
+  const loadHtml2canvas_ = () => {
+    if (window.html2canvas) return Promise.resolve(window.html2canvas);
+    if (window.__h2cLoading) return window.__h2cLoading;
+    window.__h2cLoading = new Promise((resolve, reject) => {
+      const el = document.createElement("script");
+      el.src = "https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js";
+      el.onload = () => resolve(window.html2canvas);
+      el.onerror = () => {
+        window.__h2cLoading = null;
+        reject(new Error("이미지 도구를 불러오지 못했어요 (인터넷 확인)"));
+      };
+      document.head.appendChild(el);
+    });
+    return window.__h2cLoading;
+  };
+  // 세부창을 열면 미리 불러둬요 (보내기 버튼을 눌렀을 때 공유창이 바로 열리게)
+  useEffect(() => {
+    if (selectedDate) loadHtml2canvas_().catch(() => {});
+  }, [selectedDate]);
+  const handleShare = dateStr => {
+    if (isDirty(dateStr) && !confirm("아직 저장하지 않은 내용이 있어요. 지금 화면대로 보낼까요?")) return;
+    setSharingDate(dateStr);
+    setBigDate(dateStr);
+  };
+  const shareFile_ = file => navigator.share({
+    files: [file],
+    title: "충당 내역"
+  });
+  useEffect(() => {
+    if (!sharingDate || bigDate !== sharingDate) return;
+    let alive = true;
+    const finish = () => {
+      if (!alive) return;
+      setBigDate(null);
+      setSharingDate(null);
+    };
+    loadHtml2canvas_().then(h2c => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))).then(() => {
+      if (!captureRef.current) throw new Error("화면을 만들지 못했어요");
+      return h2c(captureRef.current, {
+        scale: 2,
+        backgroundColor: "#ffffff",
+        useCORS: true
+      });
+    })).then(canvas => new Promise((resolve, reject) => canvas.toBlob(b => b ? resolve(b) : reject(new Error("이미지 만들기 실패")), "image/png"))).then(blob => {
+      const file = new File([blob], `충당_${sharingDate}.png`, {
+        type: "image/png"
+      });
+      const url = URL.createObjectURL(blob);
+      const canShare = navigator.canShare && navigator.canShare({
+        files: [file]
+      });
+      if (!canShare) {
+        // PC 등 공유창이 없으면 미리보기 + 저장 버튼
+        setShareImg({
+          url,
+          file,
+          canShare: false
+        });
+        return;
+      }
+      return shareFile_(file).catch(err => {
+        if (err && err.name === "AbortError") return; // 사용자가 공유창을 닫음
+        // 시간이 걸려 바로 공유가 막히면, 이미지를 보여주고 한 번 더 누르게 해요
+        setShareImg({
+          url,
+          file,
+          canShare: true
+        });
+      });
+    }).catch(err => alert("보내기 실패: " + (err && err.message ? err.message : err))).finally(finish);
+    return () => {
+      alive = false;
+    };
+  }, [sharingDate, bigDate]);
+  const renderShareImg = () => {
+    if (!shareImg) return null;
+    const close = () => {
+      try {
+        URL.revokeObjectURL(shareImg.url);
+      } catch (_) {}
+      setShareImg(null);
+    };
+    return ReactDOM.createPortal(/*#__PURE__*/React.createElement("div", {
+      style: {
+        position: "fixed",
+        inset: 0,
+        zIndex: 450,
+        background: "rgba(0,0,0,0.6)",
+        overflowY: "auto",
+        padding: "20px 12px"
+      },
+      onClick: close
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        maxWidth: "480px",
+        margin: "0 auto",
+        background: "#fff",
+        borderRadius: "14px",
+        padding: "14px"
+      },
+      onClick: e => e.stopPropagation()
+    }, /*#__PURE__*/React.createElement("img", {
+      src: shareImg.url,
+      alt: "충당 내역",
+      style: {
+        width: "100%",
+        borderRadius: "8px",
+        border: "1px solid #eee"
+      }
+    }), shareImg.canShare ? /*#__PURE__*/React.createElement("button", {
+      style: {
+        ...styles.primaryButton,
+        marginTop: "12px"
+      },
+      onClick: () => shareFile_(shareImg.file).then(close).catch(err => {
+        if (!(err && err.name === "AbortError")) alert("공유 실패: " + (err && err.message ? err.message : err));
+      })
+    }, "📤 보내기 (카톡·문자)") : /*#__PURE__*/React.createElement("a", {
+      href: shareImg.url,
+      download: shareImg.file.name,
+      style: {
+        ...styles.primaryButton,
+        marginTop: "12px",
+        display: "block",
+        textAlign: "center",
+        textDecoration: "none",
+        boxSizing: "border-box"
+      }
+    }, "💾 이미지 저장"), /*#__PURE__*/React.createElement("button", {
+      style: {
+        ...styles.button,
+        marginTop: "8px"
+      },
+      onClick: close
+    }, "닫기"))), document.body);
+  };
+
+  // 보내기용 충당표 - 화면 밖에 그려서 이미지로 만들어요 (예전 "크게 보기" 화면과 같은 모양)
   const renderBigView = () => {
     if (!bigDate) return null;
     const day = buildDay(bigDate, true);
@@ -9362,22 +9579,26 @@ function FillStatusPanel({
       fontWeight: 800,
       color: "#1b3a5c"
     };
+    const savedInfo = fillDays[bigDate] || {};
     const node = /*#__PURE__*/React.createElement("div", {
       style: {
         position: "fixed",
-        inset: 0,
-        zIndex: 400,
+        left: "-10000px",
+        top: 0,
+        width: "480px",
+        zIndex: -1,
         background: "#fff",
-        overflowY: "auto"
+        pointerEvents: "none"
       },
-      onClick: () => setBigDate(null)
+      "aria-hidden": true
     }, /*#__PURE__*/React.createElement("div", {
+      ref: captureRef,
       style: {
-        maxWidth: "560px",
-        margin: "0 auto",
-        padding: "24px 20px 40px"
-      },
-      onClick: e => e.stopPropagation()
+        width: "480px",
+        boxSizing: "border-box",
+        background: "#fff",
+        padding: "24px 20px 28px"
+      }
     }, /*#__PURE__*/React.createElement("div", {
       style: {
         display: "flex",
@@ -9472,13 +9693,18 @@ function FillStatusPanel({
         fontSize: "16px",
         fontWeight: 800
       }
-    }, "미충당: ", day.missing.join(", ")), /*#__PURE__*/React.createElement("button", {
+    }, "미충당: ", day.missing.join(", ")), savedInfo.savedBy && !isDirty(bigDate) && /*#__PURE__*/React.createElement("div", {
       style: {
-        ...styles.button,
-        marginTop: "24px"
-      },
-      onClick: () => setBigDate(null)
-    }, "닫기")));
+        marginTop: "16px",
+        padding: "10px 12px",
+        borderRadius: "10px",
+        background: "#E1F5EE",
+        color: "#085041",
+        fontSize: "16px",
+        fontWeight: 800,
+        textAlign: "center"
+      }
+    }, "충당 확인: ", savedInfo.savedBy, savedInfo.savedAt ? ` (${fmtStamp_(savedInfo.savedAt)})` : "")));
     return ReactDOM.createPortal(node, document.body);
   };
   const navBtn = (label, delta) => /*#__PURE__*/React.createElement("button", {
@@ -9666,7 +9892,7 @@ function FillStatusPanel({
       padding: "10px 16px",
       lineHeight: 1.6
     }
-  }, "숫자 = 그날 휴가자 수 · 주황 \"신청\": 아직 충당 안 됐거나 운용 확인 전이에요 · 녹색 \"확정\": 모두 충당되고 확인까지 끝났어요")), renderDetail(), renderBigView());
+  }, "숫자 = 그날 휴가자 수 · 주황 \"신청\": 아직 충당 안 됐거나 운용 확인 전이에요 · 녹색 \"확정\": 모두 충당되고 확인까지 끝났어요")), renderDetail(), renderBigView(), renderShareImg());
 }
 function HyuchungdangAdminPanel({
   branch,
