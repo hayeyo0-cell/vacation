@@ -8653,6 +8653,7 @@ function FillStatusPanel({
   const [drafts, setDrafts] = useState({}); // { 날짜: { 줄키: 고른 값 } }
   const [savingDate, setSavingDate] = useState(null);
   const [bigDate, setBigDate] = useState(null);
+  const hyuCacheRef = useRef(null);
   const [loadedOnce, setLoadedOnce] = useState(false); // 처음 한 번 불러온 뒤에는 달을 넘겨도 달력을 그대로 보여줘요 (스와이프가 부드럽게)
   // 월 달력·세부창 스와이프용 (휴충당과 같은 방식)
   const fsTouchX = useRef(null);
@@ -8687,7 +8688,12 @@ function FillStatusPanel({
     const last = `${ym}-${pad2(new Date(y, m + 1, 0).getDate())}`;
     const prevDay = addDays(first, -1);
     const nextDay = addDays(last, 1);
-    waitForFirestore().then(() => Promise.all([VacFacade.getByRange(prevDay, nextDay, branch), window.HyuchungdangAPI.listAllForBranch(branch), window.FillAPI.getMonth(branch, prevDay.slice(0, 7)), window.FillAPI.getMonth(branch, ym), window.FillAPI.getMonth(branch, nextDay.slice(0, 7))])).then(([v, h, prev, cur, next]) => {
+    // 휴충당 목록은 화면을 연 동안 한 번만 읽어요 (달을 넘길 때마다 다시 읽지 않게 - 파이어스토어 읽기 절약)
+    if (!hyuCacheRef.current) hyuCacheRef.current = waitForFirestore().then(() => window.HyuchungdangAPI.listAllForBranch(branch)).catch(err => {
+      hyuCacheRef.current = null;
+      throw err;
+    });
+    waitForFirestore().then(() => Promise.all([VacFacade.getByRange(prevDay, nextDay, branch), hyuCacheRef.current, window.FillAPI.getMonth(branch, prevDay.slice(0, 7)), window.FillAPI.getMonth(branch, ym), window.FillAPI.getMonth(branch, nextDay.slice(0, 7))])).then(([v, h, prev, cur, next]) => {
       setVacs((v || []).filter(r => r.branch === branch && r.status !== "취소됨"));
       // 휴충당은 확인까지 끝난(확정) 사람만 - 그래야 실제 충당 내역이 돼요
       setHyus((h || []).filter(r => r.status === "신청중" && r.confirmedBy && r.substituteDia));
