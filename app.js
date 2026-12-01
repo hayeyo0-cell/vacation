@@ -8895,6 +8895,22 @@ function FillStatusPanel({
     const missing = needDias.filter(d => !covered.has(d));
     // 모든 휴가는 운용이 휴가승인신청에서 "확인"을 눌러야 끝난 걸로 봐요 (보통 2일 전에 확인)
     const unconfirmed = needs.filter(n => !n.vacancy && !n.confirmed).map(n => n.dia || "미지정");
+    // 휴가자별로 끝났는지 (충당 + 운용 확인) - "7명 중 3명 확정" 표시용
+    const rowOfFill = {};
+    rows.forEach(r => {
+      if (isFill(r.fill)) rowOfFill[r.fill] = r;
+    });
+    const doneCount = needs.filter(n => {
+      if (n.vacancy || !n.confirmed) return false;
+      if (n.noNeed) return true;
+      const fr = rowOfFill[n.dia];
+      if (!fr) return false;
+      if (fr.nightCarry) {
+        const vac = needs.find(x => x.vacancy && x.name === fr.emp.name);
+        if (vac && !covered.has(vac.dia)) return false;
+      }
+      return true;
+    }).length;
     return {
       recs,
       needs,
@@ -8904,6 +8920,7 @@ function FillStatusPanel({
       covered,
       isFill,
       unconfirmed,
+      doneCount,
       done: recs.length > 0 && missing.length === 0 && unconfirmed.length === 0
     };
   };
@@ -9135,7 +9152,7 @@ function FillStatusPanel({
         padding: "2px 10px",
         background: day.done ? "#1caa5c" : "#e08a20"
       }
-    }, day.done ? "확정 " : "신청 ", day.recs.length)), day.recs.length === 0 ? /*#__PURE__*/React.createElement("div", {
+    }, day.done ? `확정 ${day.recs.length}` : day.doneCount > 0 ? `신청 ${day.recs.length} · 확정 ${day.doneCount}` : `신청 ${day.recs.length}`)), day.recs.length === 0 ? /*#__PURE__*/React.createElement("div", {
       style: {
         textAlign: "center",
         color: "#aaa",
@@ -9638,7 +9655,7 @@ function FillStatusPanel({
         fontSize: "11px",
         color: "#aaa"
       }
-    }, n > 0 && day.done ? "확정" : "신청"), /*#__PURE__*/React.createElement("div", {
+    }, n > 0 && day.done ? "확정" : n > 0 && day.doneCount > 0 ? `확정${day.doneCount}` : "신청"), /*#__PURE__*/React.createElement("div", {
       style: cal.dayBadge(n === 0 ? "#b8bec6" : day.done ? "#1caa5c" : "#e08a20")
     }, n));
   }))), /*#__PURE__*/React.createElement("div", {
