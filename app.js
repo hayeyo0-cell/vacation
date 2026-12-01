@@ -3447,6 +3447,9 @@ function MainScreen({
   useEffect(() => {
     window.__vacHolidaySet = holidaySet;
   }, [holidaySet]);
+  useEffect(() => {
+    window.__vacSuperAdmin = !!isSuperAdmin;
+  }, [isSuperAdmin]);
   const toggleWatch_ = async dateStr => {
     if (!window.WatchAPI) return alert("잠시 후 다시 시도해 주세요.");
     const me = realCurrentUser;
@@ -8375,7 +8378,7 @@ function LotteryAdminPanel({
       dates: newDates,
       applyStart,
       applyEnd
-    }).then(() => {
+      }).then(() => {
       invalidateCachedList(LOTTERY_EVENTS_CACHE_KEY);
       setShowNewForm(false);
       setNewDates([]);
@@ -9048,7 +9051,7 @@ function notifyVacancy_(branch, dateStr) {
   try {
     const team = FILL_PUSH_TEAM[branch];
     if (!team || !FILL_PUSH_URL || !dateStr || dateStr < todayStr() || !window.WatchAPI) return;
-    if (isEvenMonthDay1Today_()) return; // 짝수달 1일은 폰 알림 안 보내요
+    if (isEvenMonthDay1Today_() && !window.__vacSuperAdmin) return; // 짝수달 1일은 폰 알림 안 보내요 (슈퍼관리자가 시험할 때만 예외)
     const prev = addDaysStr_(dateStr, -1);
     Promise.all([window.WatchAPI.getMonth(branch, dateStr.slice(0, 7)), VacFacade.getByRange(prev, dateStr, branch)]).then(([watches, recs]) => {
       const watchers = Object.values(watches[dateStr] || {}).map(w => w && w.name).filter(Boolean);
@@ -10473,7 +10476,7 @@ function FillStatusPanel({
     style: cal.header
   }, /*#__PURE__*/React.createElement("div", {
     style: cal.headerTop
-    }, /*#__PURE__*/React.createElement("div", {
+  }, /*#__PURE__*/React.createElement("div", {
     style: cal.userName
   }, "📋 충당 현황"), /*#__PURE__*/React.createElement("div", {
     style: cal.headerBtnRow
