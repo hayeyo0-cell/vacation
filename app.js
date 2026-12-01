@@ -9652,8 +9652,9 @@ function FillStatusPanel({
       style: cal.dayDivider
     }), /*#__PURE__*/React.createElement("div", {
       style: {
-        fontSize: "11px",
-        color: "#aaa"
+        fontSize: "12px",
+        fontWeight: 800,
+        color: n === 0 ? "#9aa1a9" : day.done ? "#1caa5c" : day.doneCount > 0 ? "#0F6E56" : "#b26a00"
       }
     }, n > 0 && day.done ? "확정" : n > 0 && day.doneCount > 0 ? `확정${day.doneCount}` : "신청"), /*#__PURE__*/React.createElement("div", {
       style: cal.dayBadge(n === 0 ? "#b8bec6" : day.done ? "#1caa5c" : "#e08a20")
