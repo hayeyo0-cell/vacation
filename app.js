@@ -8495,9 +8495,14 @@ function LotteryAdminPanel({
 const FILL_PUSH_ENABLED = true;
 const FILL_PUSH_URL = "https://script.google.com/macros/s/AKfycbwG7-PnBCDV15x9JZTImLQrQ-WshSDmvXwVqY1jEXnpYbiKpWevYovmLmzJMySgPlMK/exec";
 const FILL_PUSH_SECRET = "f46b328f1298f223538fa19a";
+const FILL_PUSH_TEAM = {
+  경산: "ks",
+  문양: "my"
+}; // 교번앱 소속 코드
 function sendFillPush_(branch, dateStr, oldRows, newRows) {
   try {
-    if (!FILL_PUSH_ENABLED || branch !== "경산" || !FILL_PUSH_URL || dateStr < todayStr()) return;
+    const team = FILL_PUSH_TEAM[branch];
+    if (!FILL_PUSH_ENABLED || !team || !FILL_PUSH_URL || dateStr < todayStr()) return;
     const real = f => !!f && !["대기", "대기휴무", "又", ""].includes(String(f).trim());
     const byName = rows => {
       const m = {};
@@ -8517,12 +8522,12 @@ function sendFillPush_(branch, dateStr, oldRows, newRows) {
       if (of === nf) return;
       if (real(nf)) items.push({
         name,
-        team: "ks",
+        team,
         title: "📢 충당 교번이 지정됐어요",
         body: `${when} ${(n[name].label || "").trim()} → ${nf}`.replace(/\s+/g, " ")
       });else if (real(of)) items.push({
         name,
-        team: "ks",
+        team,
         title: "📢 충당이 취소됐어요",
         body: `${when} ${of} 충당 취소 → 원래 교번`
       });
@@ -9998,7 +10003,7 @@ function HyuchungdangAdminPanel({
   const now = new Date();
   const [viewYear, setViewYear] = useState(now.getFullYear());
   const [viewMonth, setViewMonth] = useState(now.getMonth()); // 0-indexed
-const [allRequests, setAllRequests] = useState([]); // 이 소속의 전체 휴충당 신청(모든 상태)
+  const [allRequests, setAllRequests] = useState([]); // 이 소속의 전체 휴충당 신청(모든 상태)
   const [loading, setLoading] = useState(true);
   const [selectedDate, setSelectedDate] = useState(null); // 상세 팝업용
   const [editingConfirmId, setEditingConfirmId] = useState(null); // 확인자 재수정 중인 신청 id
