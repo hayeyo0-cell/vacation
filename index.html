@@ -716,6 +716,13 @@
     async setConfig(fields) {
       await setDoc(doc(db, FILL_COLLECTION, "_config"), { ...fields, updatedAt: serverTimestamp() }, { merge: true });
     },
+    // 보관 기한 지난 달 문서 지우기 (휴가·휴충당과 같은 기준, 연 1회) - 기준일(예: 2026-01-01)보다 앞선 달만
+    async deleteOlderThan(cutoffDate) {
+      const cutoffYm = String(cutoffDate).slice(0, 7);
+      const snap = await getDocs(query(collection(db, FILL_COLLECTION), where("month", "<", cutoffYm)));
+      await Promise.all(snap.docs.map((d) => deleteDoc(doc(db, FILL_COLLECTION, d.id))));
+      return snap.size;
+    },
   };
 
   // 🔔 관심 날짜 빈자리 알림 - system/vacancy_watch_{소속}_{YYYY-MM} 문서 하나에 { dates: { 날짜: { 직원ID: {name, at} } } }
@@ -738,6 +745,21 @@
       try {
         await updateDoc(ref, { [`dates.${dateStr}.${empId}`]: deleteField(), updatedAt: serverTimestamp() });
       } catch (_) {}
+    },
+    // 보관 기한 지난 달 문서 지우기 (연 1회) - 관심 날짜는 2026년 12월부터 생겼어요. 기준일 앞 최대 24달만 확인해요
+    async deleteOlderThan(branch, cutoffDate) {
+      const cutoffYm = String(cutoffDate).slice(0, 7);
+      const cy = parseInt(cutoffYm.slice(0, 4), 10);
+      let start = `${cy - 2}-01`;
+      if (start < "2026-12") start = "2026-12";
+      const ids = [];
+      let [y, m] = start.split("-").map(Number);
+      while (`${y}-${String(m).padStart(2, "0")}` < cutoffYm) {
+        ids.push(`vacancy_watch_${branch}_${y}-${String(m).padStart(2, "0")}`);
+        m++; if (m > 12) { m = 1; y++; }
+      }
+      await Promise.all(ids.map((id) => deleteDoc(doc(db, "system", id)).catch(() => {})));
+      return ids.length;
     },
   };
 
@@ -794,7 +816,7 @@
   window.dispatchEvent(new Event("firestore-ready"));
 </script>
 
-<script src="app.js?v=20261201watch10"></script>
+<script src="app.js?v=20261202cleanup1"></script>
 
 <script>
   if ("serviceWorker" in navigator) {
