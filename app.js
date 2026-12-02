@@ -7002,6 +7002,190 @@ function isAdminUser(user) {
 // 전부 자동으로 사라지고, 권재림님도 평소처럼 본인 소속(경산)에만 묶여요.
 const SUPER_ADMIN_CROSS_BRANCH = true;
 const SUPER_ADMIN_NAMES = ["권재림"];
+// 🚆 임시·특수 교번 - 선택칸 목록에는 "🚆 임시·특수…" 한 줄만 두고, 고르면 임시1~4 + 직접 입력(예: 시운전)이 펼쳐져요
+const SPECIAL_TEMP_CODES = ["임시1", "임시2", "임시3", "임시4"];
+const SPECIAL_PICK_ = "__special__";
+const SPECIAL_STYLE_ = {
+  color: "#3C3489",
+  background: "#EEEDFE",
+  border: "1px solid #AFA9EC",
+  fontWeight: 800
+};
+// 교번틀에 없는 글자(임시1~4, 시운전 등)면 임시·특수로 봐요
+function isSpecialFillCode_(branch, f) {
+  const c = String(f || "").trim();
+  if (!c || ["대기", "대기확정", "又", "대기휴무"].includes(c)) return false;
+  if (SPECIAL_TEMP_CODES.includes(c)) return true;
+  const order = GYOBUN_ORDER[REVERSE_TEAM_MAP[branch]] || [];
+  if (order.includes(c)) return false;
+  return !/^(\d+[a-zA-Z]*~?|대\d+~?|[Ss]\d+)$/.test(c);
+}
+function SpecialCodeSelect({
+  value,
+  options,
+  onChange,
+  style,
+  popup,
+  row
+}) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const v = value || "";
+  const opts = (options || []).filter(o => !SPECIAL_TEMP_CODES.includes(o.value));
+  const isSpecial = !!v && !opts.some(o => o.value === v);
+  const pick = code => {
+    const c = String(code || "").trim().slice(0, 10);
+    if (!c) {
+      alert("교번 이름을 적어주세요. (예: 시운전)");
+      return;
+    }
+    setOpen(false);
+    setText("");
+    onChange(c);
+  };
+  const sel = /*#__PURE__*/React.createElement("select", {
+    key: "sel",
+    value: open ? SPECIAL_PICK_ : v,
+    onChange: e => {
+      const x = e.target.value;
+      if (x === SPECIAL_PICK_) {
+        setText(isSpecial && !SPECIAL_TEMP_CODES.includes(v) ? v : "");
+        setOpen(true);
+      } else {
+        setOpen(false);
+        onChange(x);
+      }
+    },
+    style: {
+      ...style,
+      ...(isSpecial || open ? SPECIAL_STYLE_ : {})
+    }
+  }, opts.map(o => /*#__PURE__*/React.createElement("option", {
+    key: o.value,
+    value: o.value
+  }, o.label)), isSpecial && /*#__PURE__*/React.createElement("option", {
+    key: "cur",
+    value: v
+  }, "🚆 " + v), /*#__PURE__*/React.createElement("option", {
+    key: "sp",
+    value: SPECIAL_PICK_
+  }, "🚆 임시·특수…"));
+  if (!open) return row ? sel : /*#__PURE__*/React.createElement("div", null, sel);
+  const chip = c => /*#__PURE__*/React.createElement("button", {
+    key: c,
+    type: "button",
+    onClick: () => pick(c),
+    style: {
+      fontSize: "13px",
+      fontWeight: 800,
+      borderRadius: "999px",
+      padding: "4px 10px",
+      cursor: "pointer",
+      color: v === c ? "#fff" : "#3C3489",
+      background: v === c ? "#534AB7" : "#fff",
+      border: v === c ? "1px solid #534AB7" : "1px solid #AFA9EC"
+    }
+  }, c);
+  const panel = /*#__PURE__*/React.createElement("div", {
+    key: "panel",
+    style: {
+      border: "1px solid #AFA9EC",
+      background: "#F7F6FE",
+      borderRadius: "10px",
+      padding: "8px",
+      marginTop: popup ? 0 : "4px",
+      boxSizing: "border-box",
+      width: "100%",
+      flexBasis: "100%"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      flexWrap: "wrap",
+      gap: "6px",
+      marginBottom: "6px"
+    }
+  }, SPECIAL_TEMP_CODES.map(chip)), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      gap: "6px"
+    }
+  }, /*#__PURE__*/React.createElement("input", {
+    value: text,
+    maxLength: 10,
+    placeholder: "✏️ 직접 입력 (예: 시운전)",
+    onChange: e => setText(e.target.value),
+    onKeyDown: e => {
+      if (e.key === "Enter") pick(text);
+    },
+    style: {
+      flex: 1,
+      minWidth: 0,
+      border: "1px solid #ccc",
+      borderRadius: "8px",
+      padding: "6px 8px",
+      fontSize: "14px"
+    }
+  }), /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    onClick: () => pick(text),
+    style: {
+      fontSize: "13px",
+      fontWeight: 800,
+      color: "#fff",
+      background: "#534AB7",
+      border: "none",
+      borderRadius: "8px",
+      padding: "6px 10px",
+      cursor: "pointer"
+    }
+  }, "확인"), /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    onClick: () => setOpen(false),
+    style: {
+      fontSize: "13px",
+      color: "#666",
+      background: "#fff",
+      border: "1px solid #ccc",
+      borderRadius: "8px",
+      padding: "6px 8px",
+      cursor: "pointer"
+    }
+  }, "닫기")));
+  if (popup) {
+    return /*#__PURE__*/React.createElement("div", null, sel, ReactDOM.createPortal(/*#__PURE__*/React.createElement("div", {
+      onClick: () => setOpen(false),
+      style: {
+        position: "fixed",
+        inset: 0,
+        zIndex: 10000,
+        background: "rgba(0,0,0,0.35)",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        padding: "16px"
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      onClick: e => e.stopPropagation(),
+      style: {
+        background: "#fff",
+        borderRadius: "14px",
+        padding: "14px",
+        width: "100%",
+        maxWidth: "360px"
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: "15px",
+        fontWeight: 800,
+        color: "#3C3489",
+        marginBottom: "8px"
+      }
+    }, "🚆 임시·특수 교번"), panel)), document.body));
+  }
+  return row ? /*#__PURE__*/React.createElement(React.Fragment, null, sel, panel) : /*#__PURE__*/React.createElement("div", null, sel, panel);
+}
+
 // 🔔 휴가앱 알림 허용 안내 - 휴가앱 알림이 꺼져 있으면, 같은 주소인 교번앱의 푸시 등록이 휴가앱을 열 때마다 끊겨요
 const LS_PUSH_NOTICE_LATER = "vac_push_notice_later";
 function PushPermissionNotice({
@@ -9226,6 +9410,41 @@ function sendFillPush_(branch, dateStr, oldRows, newRows, allowNames) {
   }
 }
 
+// 🔄 교번변경 "바뀐 뒤" 줄 - [교번, 이름] 목록
+function changeResultLines_(c) {
+  if (!c || !c.a) return [];
+  if (c.type === "swap" && c.b) return [[c.b.code, c.a.name], [c.a.code, c.b.name]];
+  return [[c.to, c.a.name]];
+}
+function renderChangeResult_(c, big) {
+  return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+    style: {
+      borderTop: "1px dashed #85B7EB",
+      margin: "8px 0 6px"
+    }
+  }), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: "12px",
+      color: "#378ADD",
+      marginBottom: "2px"
+    }
+  }, "바뀐 뒤"), changeResultLines_(c).map(([code, name], k) => /*#__PURE__*/React.createElement("div", {
+    key: k,
+    style: {
+      display: "flex",
+      gap: "10px",
+      fontSize: big ? "19px" : "17px",
+      fontWeight: 800,
+      padding: "2px 0",
+      color: "#0C447C"
+    }
+  }, /*#__PURE__*/React.createElement("span", {
+    style: {
+      minWidth: "52px",
+      color: "#185FA5"
+    }
+  }, code), /*#__PURE__*/React.createElement("span", null, name))));
+}
 // 🔄 교번변경 알림 - 저장 전후로 바뀐 교번이 달라진 사람에게만
 function changeMap_(list) {
   const m = {};
@@ -9973,7 +10192,8 @@ function FillStatusPanel({
   const anyDirty = () => Object.keys(drafts).some(isDirty);
   const handleSave = dateStr => {
     const day = buildDay(dateStr, true);
-    const picked = day.rows.filter(r => !r.locked && day.isFill(r.fill)).map(r => r.fill);
+    // 임시·특수(임시1~4, 시운전 등)는 여러 명이 같이 해도 돼요 - 휴가자 교번만 겹치는지 봐요
+    const picked = day.rows.filter(r => !r.locked && day.isFill(r.fill) && day.needDias.includes(r.fill)).map(r => r.fill);
     const dup = picked.find((f, i) => picked.indexOf(f) !== i);
     if (dup) {
       alert(`${dup} 교번을 두 사람에게 지정했어요. 한 교번은 한 사람만 충당할 수 있어요.`);
@@ -10230,15 +10450,18 @@ function FillStatusPanel({
     }, "🔄 교번변경 ", list.length, "건"), list.map((c, i) => /*#__PURE__*/React.createElement("div", {
       key: i,
       style: {
+        padding: "8px 10px",
+        background: "#E6F1FB",
+        borderRadius: "8px",
+        marginBottom: "6px",
+        color: "#0C447C"
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
         display: "flex",
         alignItems: "center",
         gap: "8px",
-        padding: "7px 10px",
-        background: "#E6F1FB",
-        borderRadius: "8px",
-        marginBottom: "5px",
-        fontSize: "14px",
-        color: "#0C447C"
+        fontSize: "14px"
       }
     }, /*#__PURE__*/React.createElement("span", {
       style: {
@@ -10254,7 +10477,7 @@ function FillStatusPanel({
       onClick: () => {
         if (confirm("이 교번변경을 지울까요? (저장해야 반영돼요)")) setChangesDraft_(dateStr, list.filter((_, j) => j !== i));
       }
-    }, "✕"))), form ? /*#__PURE__*/React.createElement("div", {
+    }, "✕")), renderChangeResult_(c, false))), form ? /*#__PURE__*/React.createElement("div", {
       style: {
         border: "1px solid #85B7EB",
         borderRadius: "10px",
@@ -10291,25 +10514,30 @@ function FillStatusPanel({
     }), form.b), form.type === "swap" ? sel(form.b || "", v => setChangeForm({
       ...form,
       b: v
-    }), form.a) : /*#__PURE__*/React.createElement("select", {
+    }), form.a) : /*#__PURE__*/React.createElement("div", {
+      style: {
+        marginBottom: "6px"
+      }
+    }, /*#__PURE__*/React.createElement(SpecialCodeSelect, {
       value: form.to || "",
-      onChange: e => setChangeForm({
+      options: [{
+        value: "",
+        label: "바꿀 교번 선택"
+      }, ...allCodes.filter(c => c !== codeOfName(form.a)).map(c => ({
+        value: c,
+        label: c
+      }))],
+      onChange: v => setChangeForm({
         ...form,
-        to: e.target.value
+        to: v
       }),
       style: {
         ...modal.input,
         width: "100%",
         padding: "6px 8px",
-        fontSize: "14px",
-        marginBottom: "6px"
+        fontSize: "14px"
       }
-    }, /*#__PURE__*/React.createElement("option", {
-      value: ""
-    }, "바꿀 교번 선택"), allCodes.filter(c => c !== codeOfName(form.a)).map(c => /*#__PURE__*/React.createElement("option", {
-      key: c,
-      value: c
-    }, c))), form.a && (form.type === "swap" ? form.b : form.to) && /*#__PURE__*/React.createElement("div", {
+    })), form.a && (form.type === "swap" ? form.b : form.to) && /*#__PURE__*/React.createElement("div", {
       style: {
         background: "#f4f6fa",
         borderRadius: "8px",
@@ -10528,12 +10756,12 @@ function FillStatusPanel({
       }, foldable ? `${folded ? "▶" : "▼"} ${title} ${list.length}명${folded ? " · 눌러서 보기" : ""}` : title), !folded && list.map(r => {
         let right;
         if (r.locked) {
-          const txt = r.fill === "又" ? `又 · ${r.note || ""}` : r.fill === "대기휴무" ? `${r.note} · 대기휴무` : r.fill ? `${r.fill}${nameOfDia[r.fill] ? ` (${nameOfDia[r.fill]})` : ""}` : r.off && r.code ? r.code : "-"; // 야간대기 비번(대4~)이 전날 충당 없이 대기만 했으면 그대로 "대4~"
+          const txt = r.fill === "又" ? `又 · ${r.note || ""}` : r.fill === "대기휴무" ? `${r.note} · 대기휴무` : r.fill ? `${isSpecialFillCode_(branch, r.fill) ? "🚆 " : ""}${r.fill}${nameOfDia[r.fill] ? ` (${nameOfDia[r.fill]})` : ""}` : r.off && r.code ? r.code : "-"; // 야간대기 비번(대4~)이 전날 충당 없이 대기만 했으면 그대로 "대4~"
           right = /*#__PURE__*/React.createElement("div", {
             style: {
               fontSize: "13px",
               fontWeight: 700,
-              color: r.fill === "又" || !r.fill || r.fill === "대기휴무" ? "#888" : r.group === "휴충당" ? "#0F6E56" : "#185FA5",
+              color: r.fill === "又" || !r.fill || r.fill === "대기휴무" ? "#888" : isSpecialFillCode_(branch, r.fill) ? "#3C3489" : r.group === "휴충당" ? "#0F6E56" : "#185FA5",
               textAlign: "right"
             }
           }, txt);
@@ -10542,10 +10770,14 @@ function FillStatusPanel({
           const options = ["대기", "대기확정", ...day.needDias.filter((d, i) => day.needDias.indexOf(d) === i && (!coveredBy[d] || coveredBy[d] === r.key))];
           const undecided = !r.fill || r.fill === "대기";
           const sbConfirmed = r.fill === "대기확정";
-          right = /*#__PURE__*/React.createElement("select", {
+          right = /*#__PURE__*/React.createElement(SpecialCodeSelect, {
+            row: true,
             value: r.fill || "대기",
-            onChange: e => {
-              const val = e.target.value;
+            options: options.map(o => ({
+              value: o,
+              label: o === "대기" ? "미정 (선택 전)" : o === "대기확정" ? "✅ 대기 확정" : `${o} (${nameOfDia[o] || ""})`
+            })),
+            onChange: val => {
               setDrafts(prev => ({
                 ...prev,
                 [dateStr]: {
@@ -10565,16 +10797,14 @@ function FillStatusPanel({
               background: undecided ? "#FFF8EC" : sbConfirmed ? "#E1F5EE" : undefined,
               border: undecided ? "1px dashed #EF9F27" : sbConfirmed ? "1px solid #5DCAA5" : undefined
             }
-          }, options.map(o => /*#__PURE__*/React.createElement("option", {
-            key: o,
-            value: o
-          }, o === "대기" ? "미정 (선택 전)" : o === "대기확정" ? "✅ 대기 확정" : `${o} (${nameOfDia[o] || ""})`)));
+          });
         }
         return /*#__PURE__*/React.createElement("div", {
           key: r.key,
           style: {
             display: "flex",
             alignItems: "center",
+            flexWrap: "wrap",
             gap: "8px",
             padding: "8px 0",
             borderTop: "1px solid #eee"
@@ -10904,7 +11134,7 @@ function FillStatusPanel({
         }
       }, title), list.map(r => {
         const isAssigned = day.isFill(r.fill);
-        const result = r.fill === "又" ? `휴가 (${r.note || ""})` : r.fill === "대기휴무" ? `대기휴무 (${r.note})` : isAssigned ? r.fill : r.fill === "대기확정" ? "대기 확정" : r.fill === "대기" ? "미정" : r.off && r.code ? r.code : "-";
+        const result = r.fill === "又" ? `휴가 (${r.note || ""})` : r.fill === "대기휴무" ? `대기휴무 (${r.note})` : isAssigned ? (isSpecialFillCode_(branch, r.fill) ? "🚆 " : "") + r.fill : r.fill === "대기확정" ? "대기 확정" : r.fill === "대기" ? "미정" : r.off && r.code ? r.code : "-";
         return /*#__PURE__*/React.createElement("div", {
           key: r.key,
           style: {
@@ -10933,7 +11163,7 @@ function FillStatusPanel({
           style: {
             ...big,
             fontSize: isAssigned ? "24px" : "17px",
-            color: isAssigned ? "#c62828" : r.fill === "대기확정" ? "#0F6E56" : r.fill === "대기" ? "#b26a00" : "#888"
+            color: isAssigned ? isSpecialFillCode_(branch, r.fill) ? "#3C3489" : "#c62828" : r.fill === "대기확정" ? "#0F6E56" : r.fill === "대기" ? "#b26a00" : "#888"
           }
         }, isAssigned ? "→ " + result : result), isAssigned && nameOfDia[r.fill] && /*#__PURE__*/React.createElement("div", {
           style: {
@@ -10966,11 +11196,17 @@ function FillStatusPanel({
     }, "🔄 교번변경"), day.changes.map((c, i) => /*#__PURE__*/React.createElement("div", {
       key: i,
       style: {
-        fontSize: "17px",
-        color: "#0C447C",
-        padding: "3px 0"
+        padding: "8px 12px",
+        background: "#E6F1FB",
+        borderRadius: "10px",
+        marginBottom: "6px"
       }
-    }, /*#__PURE__*/React.createElement("b", null, c.a.name), " ", c.a.code, c.type === "swap" ? /*#__PURE__*/React.createElement(React.Fragment, null, " ⇄ ", /*#__PURE__*/React.createElement("b", null, c.b.name), " ", c.b.code) : ` → ${c.to}`))), savedInfo.savedBy && !isDirty(bigDate) && /*#__PURE__*/React.createElement("div", {
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: "17px",
+        color: "#0C447C"
+      }
+    }, /*#__PURE__*/React.createElement("b", null, c.a.name), " ", c.a.code, c.type === "swap" ? /*#__PURE__*/React.createElement(React.Fragment, null, " ⇄ ", /*#__PURE__*/React.createElement("b", null, c.b.name), " ", c.b.code) : ` → ${c.to}`), renderChangeResult_(c, true)))), savedInfo.savedBy && !isDirty(bigDate) && /*#__PURE__*/React.createElement("div", {
       style: {
         marginTop: "16px",
         padding: "10px 12px",
@@ -11751,22 +11987,25 @@ function HyuchungdangAdminPanel({
       }
     }, r.originalDia || "-"), /*#__PURE__*/React.createElement("td", {
       style: tbl.td
-    }, /*#__PURE__*/React.createElement("select", {
+    }, /*#__PURE__*/React.createElement(SpecialCodeSelect, {
+      popup: true,
       value: r.substituteDia || "",
-      onChange: e => patchRequest(r, {
-        substituteDia: e.target.value
+      options: [{
+        value: "",
+        label: "선택"
+      }, ...substituteCodes.map(c => ({
+        value: c,
+        label: c
+      }))],
+      onChange: v => patchRequest(r, {
+        substituteDia: v
       }),
       style: {
         fontSize: "12px",
         padding: "2px",
         maxWidth: "76px"
       }
-    }, /*#__PURE__*/React.createElement("option", {
-      value: ""
-    }, "선택"), substituteCodes.map(c => /*#__PURE__*/React.createElement("option", {
-      key: c,
-      value: c
-    }, c)))), /*#__PURE__*/React.createElement("td", {
+    })), /*#__PURE__*/React.createElement("td", {
       style: tbl.td
     }, r.confirmedBy ? editingConfirmId === r.id ? /*#__PURE__*/React.createElement("select", {
       value: r.confirmedBy,
@@ -11876,16 +12115,18 @@ function HyuchungdangAdminPanel({
       style: modal.formRow
     }, /*#__PURE__*/React.createElement("label", {
       style: modal.label
-    }, "충당교번"), /*#__PURE__*/React.createElement("select", {
+    }, "충당교번"), /*#__PURE__*/React.createElement(SpecialCodeSelect, {
       style: modal.input,
       value: assignSubstituteDia,
-      onChange: e => setAssignSubstituteDia(e.target.value)
-    }, /*#__PURE__*/React.createElement("option", {
-      value: ""
-    }, "교번을 선택해주세요"), substituteCodes.map(c => /*#__PURE__*/React.createElement("option", {
-      key: c,
-      value: c
-    }, c)))), /*#__PURE__*/React.createElement("button", {
+      options: [{
+        value: "",
+        label: "교번을 선택해주세요"
+      }, ...substituteCodes.map(c => ({
+        value: c,
+        label: c
+      }))],
+      onChange: v => setAssignSubstituteDia(v)
+    })), /*#__PURE__*/React.createElement("button", {
       style: modal.addBtn,
       onClick: handleAssign,
       disabled: assignSaving
