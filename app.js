@@ -1222,13 +1222,16 @@ function App() {
     // 운용(중간관리자) 명단은 Firestore에서 불러옴 (1시간 캐싱 - 자주 안 바뀌니 매번 새로 읽지 않아요)
     waitForFirestore().then(() => loadCachedList(MANAGER_CACHE_KEY, MANAGER_CACHE_TTL_MS, () => window.ManagerAPI.list())).then(list => setManagers(list)).catch(err => console.error("운용 명단 로드 실패:", err));
 
-    // 보관 기한(1년) 지난 오래된 휴가 기록 자동 삭제 - 예: 2027년이 되면 2025년 데이터부터 삭제
+    // 보관 기한(1년) 지난 오래된 휴가·휴충당·충당 현황·관심 날짜 기록 자동 삭제 - 예: 2027년이 되면 2025년 데이터부터 삭제
     // (연 1회만 실제로 지우도록, 이 기기에서 올해 이미 정리했는지 localStorage로 확인)
     const CLEANUP_KEY = "vacation_cleanup_year";
     const currentYear = new Date().getFullYear();
     const lastCleanupYear = parseInt(localStorage.getItem(CLEANUP_KEY) || "0", 10);
     if (lastCleanupYear < currentYear) {
-      waitForFirestore().then(() => Promise.all([VacFacade.deleteOlderThan(`${currentYear - 1}-01-01`), window.HyuchungdangAPI.deleteOlderThan(`${currentYear - 1}-01-01`)])).then(() => localStorage.setItem(CLEANUP_KEY, String(currentYear))).catch(err => console.error("오래된 기록 정리 실패:", err));
+      const cutoff = `${currentYear - 1}-01-01`;
+      // 충당 현황·관심 날짜도 같은 기준으로 정리해요 (실패해도 휴가 정리에는 영향 없게 따로 처리)
+      const extra = () => [window.FillAPI && window.FillAPI.deleteOlderThan ? window.FillAPI.deleteOlderThan(cutoff).catch(err => console.warn("충당 기록 정리 실패:", err)) : null, ...(window.WatchAPI && window.WatchAPI.deleteOlderThan ? Object.keys(REVERSE_TEAM_MAP).map(b => window.WatchAPI.deleteOlderThan(b, cutoff).catch(err => console.warn("관심 날짜 정리 실패:", err))) : [])];
+      waitForFirestore().then(() => Promise.all([VacFacade.deleteOlderThan(cutoff), window.HyuchungdangAPI.deleteOlderThan(cutoff), ...extra()])).then(() => localStorage.setItem(CLEANUP_KEY, String(currentYear))).catch(err => console.error("오래된 기록 정리 실패:", err));
     }
   }, []);
   const branchEmployees = employees.filter(e => e.branch === branch && !localAuth.some(a => a.id === e.id));
