@@ -10730,7 +10730,31 @@ function FillStatusPanel({
         if (n.vacancy && !usedVacancy.has(n)) out.push(line("o" + i, n.dia, `${n.name} (${n.type} 충당)`, null, rowByFill[n.dia] ? "ok" : "miss"));
       });
       return out;
-    })()), groups.map(([g, title]) => {
+    })()), day.rows.some(r => r.group === "대기" || r.group === "S" || r.group === "휴충당") && /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        alignItems: "center",
+        gap: "8px",
+        marginTop: "12px",
+        padding: "4px 0 6px",
+        borderBottom: "2px solid #1b3a5c"
+      }
+    }, /*#__PURE__*/React.createElement("span", {
+      style: {
+        flex: 1,
+        fontSize: "12px",
+        fontWeight: 800,
+        color: "#1b3a5c"
+      }
+    }, "계획교번"), /*#__PURE__*/React.createElement("span", {
+      style: {
+        width: "150px",
+        fontSize: "12px",
+        fontWeight: 800,
+        color: "#1b3a5c",
+        textAlign: "right"
+      }
+    }, "충당교번")), groups.map(([g, title]) => {
       const list = day.rows.filter(r => r.group === g);
       if (!list.length) return null;
       // "전날 야간 충당" 줄은 자동이라 평소엔 접어두고, 눌러서 펼쳐 봐요
@@ -10738,9 +10762,7 @@ function FillStatusPanel({
       const folded = foldable && !showNightCarry;
       return /*#__PURE__*/React.createElement("div", {
         key: g,
-        style: g === "대기" ? {
-          marginTop: "12px"
-        } : undefined
+        style: undefined
       }, title && /*#__PURE__*/React.createElement("div", {
         style: {
           fontSize: "12px",
@@ -11117,13 +11139,36 @@ function FillStatusPanel({
         fontWeight: 700,
         margin: "6px 0"
       }
-    }, "⚠️ 아직 저장 전인 내용이 있어요"), groups.map(([g, title]) => {
+    }, "⚠️ 아직 저장 전인 내용이 있어요"), day.rows.some(r => r.group === "대기" || r.group === "S" || r.group === "휴충당") && /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        alignItems: "center",
+        gap: "8px",
+        marginTop: "14px",
+        padding: "4px 0 6px",
+        borderBottom: "2px solid #1b3a5c"
+      }
+    }, /*#__PURE__*/React.createElement("span", {
+      style: {
+        flex: 1,
+        fontSize: "15px",
+        fontWeight: 800,
+        color: "#1b3a5c"
+      }
+    }, "계획교번"), /*#__PURE__*/React.createElement("span", {
+      style: {
+        fontSize: "15px",
+        fontWeight: 800,
+        color: "#1b3a5c",
+        textAlign: "right"
+      }
+    }, "충당교번")), groups.map(([g, title]) => {
       const list = day.rows.filter(r => r.group === g);
       if (!list.length) return null;
       return /*#__PURE__*/React.createElement("div", {
         key: g,
         style: {
-          marginTop: title || g === "대기" ? "14px" : 0
+          marginTop: title ? "14px" : 0
         }
       }, title && /*#__PURE__*/React.createElement("div", {
         style: {
