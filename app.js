@@ -9996,9 +9996,18 @@ function FillStatusPanel({
         } : {})
       };
     });
+    // 그날 휴가자 명단 - 교번앱 전체 화면에서 휴가자 칸을 흐리게 보여주는 데 써요
+    const vacsOut = {};
+    day.recs.filter(v => v.status !== "취소됨" && v.name).forEach(v => {
+      vacsOut[v.name] = {
+        type: v.vacationType || "",
+        dia: v.dia || ""
+      };
+    });
     const data = {
       rows: rowsOut,
       changes: day.changes || [],
+      vacs: vacsOut,
       missing: day.missing,
       savedAt: new Date().toISOString(),
       savedBy: confirmerOf(dateStr),
