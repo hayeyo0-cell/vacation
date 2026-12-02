@@ -3099,8 +3099,8 @@ function MainScreen({
   const [actingAsManager, setActingAsManager] = useState(false);
   const currentUser = realCurrentUser;
   const isAdmin = isAdminUser(currentUser);
-  // 슈퍼관리자와 충당 시험 참여자(권세환)는 운용 화면으로 전환할 수 있어요
-  const canActAsManager = isSuperAdmin || isFillTester_(currentUser);
+  // 슈퍼관리자·관리자(권세환 등)는 운용 화면으로 전환할 수 있어요
+  const canActAsManager = isSuperAdmin || isAdminUser(currentUser) || isFillTester_(currentUser);
   const isMidManager = isMidManagerUser(currentUser, managers) || canActAsManager && actingAsManager;
   // 🆕 자리 변경 적용일이 지났으면, 관리자·운용이 앱을 켤 때 그 사람들 기록을 새 자리 번호로 자동 정리해요
   useEffect(() => {
@@ -3167,7 +3167,7 @@ function MainScreen({
     }).catch(err => console.error("명절 날짜 조회 실패:", err));
   }, [currentUser && currentUser.branch]);
   const [showHyuchungdangAdmin, setShowHyuchungdangAdmin] = useState(false); // 휴충당 관리 (관리자, 경산 전용)
-  // 🆕 충당 현황 - 운용 협의 전까지는 권재림(슈퍼관리자)만 보여요. 관리자 메뉴 "전체 공개"를 켜면 모든 운용에게 보여요.
+  // 🆕 충당 현황 - 시험 기간에는 운용 + 관리자만 써요. 관리자 메뉴 "전체 공개"를 켜면 모든 운용에게 보여요.
   const [showFillStatus, setShowFillStatus] = useState(false);
   const [fillConfigLoaded_, setFillConfigLoaded_] = useState(false);
   const [fillConfig, setFillConfig] = useState({
@@ -3180,12 +3180,14 @@ function MainScreen({
       setFillConfigLoaded_(true);
     }).catch(err => console.error("충당 현황 설정 불러오기 실패:", err));
   }, []);
-  const canSeeFill = currentUser.branch === "경산" && !!window.FillAPI && (isSuperAdmin || isFillTester_(currentUser) || !!fillConfig.published);
-  // 교번앱 반영·알림 시험 참여자 명단을 충당 설정 문서에 맞춰둬요 (교번앱이 이 명단을 읽어요)
+  // 시험 기간: 운용 + 관리자에게 보여요 (교번앱 반영·알림도 이 사람들만 - 아래 previewNames). 기관사는 안 보여요.
+  const canSeeFill = currentUser.branch === "경산" && !!window.FillAPI && (isSuperAdmin || isAdmin || isFillTester_(currentUser) || isMidManagerUser(currentUser, managers) || !!fillConfig.published);
+  // 교번앱 반영·알림 대상(관리자 + 운용 + 시험 참여자) 명단을 충당 설정 문서에 맞춰둬요 - 교번앱이 이 명단을 읽어요
   useEffect(() => {
-    if (!fillConfigLoaded_ || !window.FillAPI || !(isSuperAdmin || isFillTester_(currentUser))) return;
-    const names = FILL_TESTERS.slice().sort();
-    const cur = (fillConfig.previewNames || []).slice().sort();
+    if (!fillConfigLoaded_ || !window.FillAPI || !(isSuperAdmin || isAdmin || isFillTester_(currentUser) || isMidManagerUser(currentUser, managers))) return;
+    if (!(managers || []).length) return; // 운용 명단을 아직 못 불러왔으면 기다려요 (빈 명단으로 덮어쓰지 않게)
+    const names = [...ADMIN_NAMES.filter(a => a.branch === "경산").map(a => a.name), ...FILL_TESTERS, ...(managers || []).filter(m => m.branch === "경산").map(m => m.name)].filter((n, i, arr) => n && arr.indexOf(n) === i).sort((a, b) => a.localeCompare(b, "ko"));
+    const cur = (fillConfig.previewNames || []).slice().sort((a, b) => a.localeCompare(b, "ko"));
     if (names.join(",") === cur.join(",")) return;
     window.FillAPI.setConfig({
       previewNames: names
@@ -3193,7 +3195,7 @@ function MainScreen({
       ...prev,
       previewNames: names
     }))).catch(err => console.warn("충당 시험 명단 저장 실패:", err));
-  }, [fillConfigLoaded_, fillConfig.previewNames]);
+  }, [fillConfigLoaded_, managers, fillConfig.previewNames]);
   const toggleFillPublished = () => {
     const next = !fillConfig.published;
     if (!confirm(next ? "충당 현황을 모든 운용에게 공개할까요?\n(교번앱도 모든 사람에게 충당 교번이 반영돼요)" : "충당 현황 공개를 끌까요?\n(다시 권재림님만 보이고, 교번앱 반영도 권재림님만 돼요)")) return;
@@ -6331,7 +6333,7 @@ function MainScreen({
       marginBottom: "12px"
     },
     onClick: toggleFillPublished
-  }, "📋 충당 현황 전체 공개: ", fillConfig.published ? "켜짐" : "꺼짐 (나만 보기)"), currentUser.branch === "경산" && /*#__PURE__*/React.createElement("div", {
+  }, "📋 충당 현황 전체 공개: ", fillConfig.published ? "켜짐 (모든 기관사 교번앱 반영·알림)" : "꺼짐 (운용·관리자만 시험 중)"), currentUser.branch === "경산" && /*#__PURE__*/React.createElement("div", {
     style: {
       background: "#f8f9fb",
       borderRadius: "10px",
@@ -6721,7 +6723,8 @@ function MainScreen({
     },
     onClick: () => setVacancyNotice(null)
   }, "닫기"))), /*#__PURE__*/React.createElement(PushPermissionNotice, {
-    currentUser: currentUser
+    currentUser: currentUser,
+    managers: managers
   }), !isMidManager && hyuchungdangResultsToShow.length > 0 && /*#__PURE__*/React.createElement("div", {
     style: {
       ...modal.overlay,
@@ -7192,11 +7195,13 @@ function SpecialCodeSelect({
 // 🔔 휴가앱 알림 허용 안내 - 휴가앱 알림이 꺼져 있으면, 같은 주소인 교번앱의 푸시 등록이 휴가앱을 열 때마다 끊겨요
 const LS_PUSH_NOTICE_LATER = "vac_push_notice_later";
 function PushPermissionNotice({
-  currentUser
+  currentUser,
+  managers
 }) {
   const [hidden, setHidden] = useState(false);
   if (hidden || !currentUser || currentUser.branch !== "경산") return null;
-  if (!(FILL_PUSH_PUBLIC || isSuperAdminUser(currentUser) || isFillTester_(currentUser))) return null;
+  // 시험 기간이라 운용 + 관리자(교번앱 충당 반영 대상)에게만 안내해요
+  if (!(FILL_PUSH_PUBLIC || isSuperAdminUser(currentUser) || isAdminUser(currentUser) || isFillTester_(currentUser) || isMidManagerUser(currentUser, managers))) return null;
   if (typeof window === "undefined" || !("Notification" in window) || Notification.permission === "granted") return null;
   try {
     const later = parseInt(localStorage.getItem(LS_PUSH_NOTICE_LATER) || "0", 10);
@@ -9521,7 +9526,7 @@ function sendChangePush_(branch, dateStr, oldList, newList, allowNames) {
 // 관심 등록한 모두에게 동시에 폰 알림을 보내요 (먼저 신청한 사람이 가져가요). 휴가앱을 열 때도 팝업으로 알려줘요.
 // 짝수달 1일(신청 오픈 날)은 취소가 몰려서 폰 알림은 보내지 않아요 (팝업은 그대로).
 // 관심 목록: 서버 system/vacancy_watch_{소속}_{YYYY-MM} (알림 보낼 때만 읽음) + 이 폰 localStorage (화면 표시·팝업용)
-const LS_VAC_WATCH = "vac_watch_dates_v1";
+const LS_VAC_WATCH = "vac_watch_dates_v1" + (window.APP_STORAGE_SUFFIX || ""); // 경산·문양이 같은 주소라 관심 날짜가 섞이지 않게 분리 (경산은 그대로)
 function getMyWatches_(user) {
   try {
     const all = JSON.parse(localStorage.getItem(LS_VAC_WATCH) || "{}");
@@ -10257,7 +10262,7 @@ function FillStatusPanel({
     }).catch(err => alert("저장 실패: " + (err && err.message ? err.message : err))).finally(() => setSavingDate(null));
   };
   // 🆕 테스트 정리용 - 슈퍼관리자(권재림)만 보여요. 운용 협의 후 실사용 전에 없앨 예정
-  const canClearFill = (isSuperAdminUser(currentUser) || isFillTester_(currentUser)) && !!(window.FillAPI && window.FillAPI.deleteDay);
+  const canClearFill = !!(window.FillAPI && window.FillAPI.deleteDay);
   const handleClearDay = dateStr => {
     if (!confirm(`${dateStr} 충당 기록을 지울까요?\n(휴가·휴충당 기록은 그대로예요. 충당 지정만 지워져요)`)) return;
     const oldRows = fillDays[dateStr] && fillDays[dateStr].rows || {};
@@ -11303,7 +11308,7 @@ function FillStatusPanel({
           fontWeight: 800,
           color: "#1b3a5c"
         }
-      }, "📋 충당 현황"), navBtn("›", 1)));
+      }, "📋 충당 현황 🧪 테스트 중"), navBtn("›", 1)));
     }
     return /*#__PURE__*/React.createElement("div", {
       style: {
@@ -11372,7 +11377,7 @@ function FillStatusPanel({
     style: cal.headerTop
   }, /*#__PURE__*/React.createElement("div", {
     style: cal.userName
-  }, "📋 충당 현황"), /*#__PURE__*/React.createElement("div", {
+  }, "📋 충당 현황 🧪 테스트 중"), /*#__PURE__*/React.createElement("div", {
     style: cal.headerBtnRow
   }, /*#__PURE__*/React.createElement("button", {
     style: adminStyles.adminBtn,
