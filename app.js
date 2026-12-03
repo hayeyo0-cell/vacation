@@ -3173,13 +3173,14 @@ function MainScreen({
   const [fillConfig, setFillConfig] = useState({
     published: false
   });
+  const fillCfgNeeded_ = isSuperAdmin || isAdmin || isFillTester_(currentUser) || isMidManagerUser(currentUser, managers);
   useEffect(() => {
-    if (currentUser.branch !== "경산") return;
+    if (currentUser.branch !== "경산" || !fillCfgNeeded_ || fillConfigLoaded_) return; // 기관사 화면엔 충당 현황이 없어서 안 읽어요
     waitForFirestore().then(() => window.FillAPI && window.FillAPI.getConfig()).then(cfg => {
       if (cfg) setFillConfig(cfg);
       setFillConfigLoaded_(true);
     }).catch(err => console.error("충당 현황 설정 불러오기 실패:", err));
-  }, []);
+  }, [fillCfgNeeded_]);
   // 시험 기간: 운용 + 관리자에게 보여요 (교번앱 반영·알림도 이 사람들만 - 아래 previewNames). 기관사는 안 보여요.
   const canSeeFill = currentUser.branch === "경산" && !!window.FillAPI && (isSuperAdmin || isAdmin || isFillTester_(currentUser) || isMidManagerUser(currentUser, managers) || !!fillConfig.published);
   // 교번앱 반영·알림 대상(관리자 + 운용 + 시험 참여자) 명단을 충당 설정 문서에 맞춰둬요 - 교번앱이 이 명단을 읽어요
@@ -3433,6 +3434,7 @@ function MainScreen({
   const [viewYear, setViewYear] = useState(now.getFullYear());
   const [viewMonth, setViewMonth] = useState(now.getMonth()); // 0-indexed
   const [monthMap, setMonthMap] = useState({}); // { "YYYY-MM-DD": [records] }
+  const monthMapYm_ = useRef(""); // monthMap이 어느 달 자료인지 (5일 이내 알림이 이번 달 자료를 같이 쓰려고)
   // 짝수달 1일 오전 9시 진입/10시 퇴장을 놓치지 않도록 1분마다 다시 확인하되, 실제로 그 시간대에
   // 들어가고 나갈 때만 값이 바뀌게 해요. (예전엔 매분 값이 무조건 바뀌어서, 평상시에도 1분마다
   // 달력을 계속 다시 불러오는 낭비가 있었어요 - 이제는 평상시엔 이 값이 그대로 유지돼요.)
@@ -3563,7 +3565,7 @@ function MainScreen({
   useEffect(() => {
     let last = 0;
     const run = () => {
-      if (Date.now() - last < 60 * 1000) return;
+      if (Date.now() - last < 3 * 60 * 1000) return;
       last = Date.now();
       waitForFirestore().then(checkMyWatches_).catch(() => {});
     };
@@ -3671,17 +3673,35 @@ function MainScreen({
   // 앱 접속(로그인) 시 한 번 - 본인이 신청한 것 중 5일 이내인데 아직 운용 확인 전인 건 알림
   // (몇 년치 전체 이력이 아니라, 딱 "오늘~5일 후" 구간만 좁혀서 읽어와요 - 로그인마다 나가는
   //  조회라 여기서 아끼는 게 누적 효과가 커요)
+  // 오늘~5일 후 기록 - 앱을 열 때 이미 불러온 이번 달 달력 자료를 같이 쓰고, 다음 달로 넘어가는 날짜만 따로 읽어요 (읽기 절약, 내용은 똑같아요)
+  const upcomingFromMonth_ = (today, limit, mineOnly) => {
+    const ym = today.slice(0, 7);
+    const monthEnd = `${ym}-${pad2(new Date(+ym.slice(0, 4), +ym.slice(5, 7), 0).getDate())}`;
+    const inMonth = [];
+    Object.keys(monthMap).forEach(dt => {
+      if (dt >= today && dt <= limit) (monthMap[dt] || []).forEach(v => {
+        if (v.branch === currentUser.branch && (!mineOnly || v.employeeId === currentUser.id)) inMonth.push(v);
+      });
+    });
+    if (limit <= monthEnd) return Promise.resolve(inMonth);
+    const nextStart = addDaysStr_(monthEnd, 1);
+    const rest = mineOnly ? VacFacade.getMineByRange(currentUser.id, currentUser.branch, nextStart, limit) : VacFacade.getByRange(nextStart, limit, currentUser.branch);
+    return rest.then(r => [...inMonth, ...(r || [])]);
+  };
+  const upcomingDone_ = useRef({});
   useEffect(() => {
     if (isMidManager) return; // 운용은 본인이 확인 주체라 대상 아님
     const today = todayStr();
+    if (monthMapYm_.current !== today.slice(0, 7) || upcomingDone_.current.mine) return; // 이번 달 달력을 다 불러온 뒤 한 번만
+    upcomingDone_.current.mine = true;
     const d = new Date(today + "T00:00:00");
     d.setDate(d.getDate() + 5);
     const limit = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
-    waitForFirestore().then(() => VacFacade.getMineByRange(currentUser.id, currentUser.branch, today, limit)).then(records => {
+    waitForFirestore().then(() => upcomingFromMonth_(today, limit, true)).then(records => {
       const upcoming = (records || []).filter(v => v.status !== "취소됨" && !v.confirmedBy && isCapacityType(v.vacationType)).sort((a, b) => a.date.localeCompare(b.date));
       setUpcomingUnconfirmed(upcoming);
     }).catch(err => console.error("확인 대기 알림 조회 실패:", err));
-  }, [currentUser.id]);
+  }, [currentUser.id, monthMap]);
 
   // 1주일 1회 자동 백업 - 관리자/운용이 앱을 열 때마다 확인해서, 마지막 백업 이후 1주일(BACKUP_INTERVAL_MS)이
   // 지났으면 그 자리에서 바로 전체 휴가 데이터를 스프레드시트("앱_자동백업" 탭)로 백업해요. 서버
@@ -3786,20 +3806,23 @@ function MainScreen({
   useEffect(() => {
     if (!isMidManager) return;
     const today = todayStr();
+    if (monthMapYm_.current !== today.slice(0, 7) || upcomingDone_.current.branch === currentUser.id) return; // 이번 달 달력을 다 불러온 뒤 한 번만
+    upcomingDone_.current.branch = currentUser.id;
     const d = new Date(today + "T00:00:00");
     d.setDate(d.getDate() + 5);
     const limit = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
-    waitForFirestore().then(() => VacFacade.getByRange(today, limit, currentUser.branch)).then(records => {
+    waitForFirestore().then(() => upcomingFromMonth_(today, limit, false)).then(records => {
       const upcoming = (records || []).filter(v => v.status !== "취소됨" && !v.confirmedBy && isCapacityType(v.vacationType)).sort((a, b) => a.date.localeCompare(b.date));
       setBranchUpcomingUnconfirmed(upcoming);
     }).catch(err => console.error("운용 확인 대기 알림 조회 실패:", err));
-  }, [currentUser.id, currentUser.branch, isMidManager]);
+  }, [currentUser.id, currentUser.branch, isMidManager, monthMap]);
   const loadMonth = useCallback((y, m) => {
     setLoading(true);
     const start = `${y}-${pad2(m + 1)}-01`;
     const lastDay = new Date(y, m + 1, 0).getDate();
     const end = `${y}-${pad2(m + 1)}-${pad2(lastDay)}`;
     waitForFirestore().then(() => VacFacade.getByRange(start, end, currentUser.branch)).then(list => {
+      monthMapYm_.current = start.slice(0, 7);
       const map = {};
       (list || []).forEach(v => {
         if (!map[v.date]) map[v.date] = [];
@@ -9968,12 +9991,9 @@ function FillStatusPanel({
     const last = `${ym}-${pad2(new Date(y, m + 1, 0).getDate())}`;
     const prevDay = addDays(first, -1);
     const nextDay = addDays(last, 1);
-    // 휴충당 목록은 화면을 연 동안 한 번만 읽어요 (달을 넘길 때마다 다시 읽지 않게 - 파이어스토어 읽기 절약)
-    if (!hyuCacheRef.current) hyuCacheRef.current = waitForFirestore().then(() => window.HyuchungdangAPI.listAllForBranch(branch)).catch(err => {
-      hyuCacheRef.current = null;
-      throw err;
-    });
-    waitForFirestore().then(() => Promise.all([VacFacade.getByRange(prevDay, nextDay, branch), hyuCacheRef.current, window.FillAPI.getMonth(branch, prevDay.slice(0, 7)), window.FillAPI.getMonth(branch, ym), window.FillAPI.getMonth(branch, nextDay.slice(0, 7))])).then(([v, h, prev, cur, next]) => {
+    // 휴충당은 보고 있는 달(앞뒤 하루 포함)만 읽어요 - 예전엔 전체 기록을 읽어서 읽기 사용량이 많았어요
+    const loadHyu = () => window.HyuchungdangAPI.getByRange ? window.HyuchungdangAPI.getByRange(prevDay, nextDay).then(list => (list || []).filter(r => r.branch === branch)) : window.HyuchungdangAPI.listAllForBranch(branch);
+    waitForFirestore().then(() => Promise.all([VacFacade.getByRange(prevDay, nextDay, branch), loadHyu(), window.FillAPI.getMonth(branch, prevDay.slice(0, 7)), window.FillAPI.getMonth(branch, ym), window.FillAPI.getMonth(branch, nextDay.slice(0, 7))])).then(([v, h, prev, cur, next]) => {
       setVacs((v || []).filter(r => r.branch === branch && r.status !== "취소됨"));
       // 휴충당은 확인까지 끝난(확정) 사람만 - 그래야 실제 충당 내역이 돼요
       setHyus((h || []).filter(r => r.status === "신청중" && r.confirmedBy && r.substituteDia));
