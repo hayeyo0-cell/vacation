@@ -9901,6 +9901,15 @@ function FillStatusPanel({
       __changes: list
     }
   }));
+  // 👷 운용유고 (운용원 휴가 등 기록용) 입력창 { date, name, custom, type, memo }
+  const [opsForm, setOpsForm] = useState(null);
+  const setOpsDraft_ = (dateStr, list) => setDrafts(prev => ({
+    ...prev,
+    [dateStr]: {
+      ...(prev[dateStr] || {}),
+      __ops: list
+    }
+  }));
   const [savingDate, setSavingDate] = useState(null);
   const [bigDate, setBigDate] = useState(null); // 📤 보내기용 이미지를 만드는 날짜 (화면 밖에 그려서 사진으로 만들어요)
   const [sharingDate, setSharingDate] = useState(null);
@@ -10009,6 +10018,8 @@ function FillStatusPanel({
     const sCodes = S_CODE_MAP[branch] && S_CODE_MAP[branch][getDayType(dateStr, holidaySet)] || [];
     // 🔄 그날 교번변경 (운용이 입력) - 충당보다 먼저 적용해요. 저장 전 고치는 중이면 그 값으로.
     const changes = draft.__changes !== undefined ? draft.__changes : fillDays[dateStr] && Array.isArray(fillDays[dateStr].changes) ? fillDays[dateStr].changes : [];
+    // 👷 운용유고 - 기록용 (교번앱 반영·알림·확정 계산에는 안 들어가요)
+    const opsLeaves = draft.__ops !== undefined ? draft.__ops : fillDays[dateStr] && Array.isArray(fillDays[dateStr].opsLeaves) ? fillDays[dateStr].opsLeaves : [];
     const changedCode = {}; // 이름 → 바뀐 교번
     changes.forEach(c => {
       if (!c || !c.a) return;
@@ -10193,6 +10204,7 @@ function FillStatusPanel({
       doneCount,
       undecided,
       changes,
+      opsLeaves,
       done: recs.length > 0 && missing.length === 0 && unconfirmed.length === 0 && undecided.length === 0
     };
   };
@@ -10235,6 +10247,7 @@ function FillStatusPanel({
     const data = {
       rows: rowsOut,
       changes: day.changes || [],
+      opsLeaves: day.opsLeaves || [],
       vacs: vacsOut,
       missing: day.missing,
       savedAt: new Date().toISOString(),
@@ -10381,6 +10394,235 @@ function FillStatusPanel({
 
   // 하루치 칸 (휴대폰은 이것 하나, PC는 전날·당일·다음날 3개)
   // 🔄 교번변경 칸 - 평소엔 "+ 교번변경 추가" 버튼만, 입력하면 목록으로
+  // 👷 운용유고 입력 - 운용원 휴가 등을 그날 기록으로 남겨요 (문서 출력에 나와요)
+  const renderOps_ = (dateStr, day) => {
+    const list = day.opsLeaves || [];
+    const form = opsForm && opsForm.date === dateStr ? opsForm : null;
+    const mgrNames = (managers || []).filter(m => m.branch === branch).map(m => m.name).filter((n, i, a) => n && a.indexOf(n) === i).sort((a, b) => a.localeCompare(b, "ko"));
+    const inp = {
+      ...modal.input,
+      padding: "6px 8px",
+      fontSize: "14px",
+      marginBottom: 0,
+      minWidth: 0,
+      boxSizing: "border-box"
+    };
+    const add = () => {
+      const name = String(form.custom ? form.customName || "" : form.name || "").trim().slice(0, 10);
+      const type = String(form.type || "").trim();
+      if (!name) {
+        alert("이름을 골라주세요.");
+        return;
+      }
+      if (!type) {
+        alert("휴가명을 골라주세요.");
+        return;
+      }
+      if (list.some(o => o.name === name)) {
+        alert(`${name}은(는) 이미 들어가 있어요.`);
+        return;
+      }
+      setOpsDraft_(dateStr, [...list, {
+        name,
+        type,
+        ...(String(form.memo || "").trim() ? {
+          memo: String(form.memo).trim().slice(0, 12)
+        } : {})
+      }]);
+      setOpsForm({
+        date: dateStr,
+        name: "",
+        custom: false,
+        type: "",
+        memo: ""
+      });
+    };
+    return /*#__PURE__*/React.createElement("div", {
+      style: {
+        border: "1px solid #F0C27B",
+        background: "#FFF8EC",
+        borderRadius: "10px",
+        padding: "10px",
+        marginTop: "10px"
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        marginBottom: list.length || form ? "6px" : 0
+      }
+    }, /*#__PURE__*/React.createElement("span", {
+      style: {
+        fontSize: "14px",
+        fontWeight: 800,
+        color: "#8a5300"
+      }
+    }, "👷 운용유고", list.length > 0 && /*#__PURE__*/React.createElement("span", {
+      style: {
+        fontWeight: 400,
+        fontSize: "12px",
+        color: "#a87a3a"
+      }
+    }, ` (${list.length}명)`)), !form && /*#__PURE__*/React.createElement("button", {
+      type: "button",
+      onClick: () => setOpsForm({
+        date: dateStr,
+        name: "",
+        custom: false,
+        type: "",
+        memo: ""
+      }),
+      style: {
+        fontSize: "13px",
+        fontWeight: 800,
+        color: "#8a5300",
+        background: "#fff",
+        border: "1px solid #F0C27B",
+        borderRadius: "8px",
+        padding: "4px 10px",
+        cursor: "pointer"
+      }
+    }, "+ 추가")), list.map((o, i) => /*#__PURE__*/React.createElement("div", {
+      key: o.name + i,
+      style: {
+        display: "flex",
+        alignItems: "center",
+        gap: "8px",
+        padding: "5px 0",
+        borderBottom: "1px solid #f3e2c4"
+      }
+    }, /*#__PURE__*/React.createElement("span", {
+      style: {
+        flex: 1,
+        fontSize: "14px",
+        fontWeight: 800,
+        color: "#1b3a5c"
+      }
+    }, o.name), /*#__PURE__*/React.createElement("span", {
+      style: {
+        fontSize: "13px",
+        color: "#555"
+      }
+    }, o.type, o.memo ? ` (${o.memo})` : ""), /*#__PURE__*/React.createElement("button", {
+      type: "button",
+      onClick: () => setOpsDraft_(dateStr, list.filter((_, k) => k !== i)),
+      style: {
+        background: "none",
+        border: "none",
+        color: "#c62828",
+        fontSize: "14px",
+        cursor: "pointer",
+        padding: "0 4px"
+      }
+    }, "✕"))), form && /*#__PURE__*/React.createElement("div", {
+      style: {
+        marginTop: "8px"
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        gap: "6px"
+      }
+    }, form.custom ? /*#__PURE__*/React.createElement("input", {
+      value: form.customName || "",
+      maxLength: 10,
+      placeholder: "이름 직접 입력",
+      onChange: e => setOpsForm({
+        ...form,
+        customName: e.target.value
+      }),
+      style: {
+        ...inp,
+        flex: 1.2
+      }
+    }) : /*#__PURE__*/React.createElement("select", {
+      value: form.name || "",
+      onChange: e => e.target.value === "__custom" ? setOpsForm({
+        ...form,
+        custom: true,
+        customName: ""
+      }) : setOpsForm({
+        ...form,
+        name: e.target.value
+      }),
+      style: {
+        ...inp,
+        flex: 1.2
+      }
+    }, /*#__PURE__*/React.createElement("option", {
+      value: ""
+    }, "이름 선택"), mgrNames.filter(n => !list.some(o => o.name === n)).map(n => /*#__PURE__*/React.createElement("option", {
+      key: n,
+      value: n
+    }, n)), /*#__PURE__*/React.createElement("option", {
+      value: "__custom"
+    }, "✏️ 직접 입력")), /*#__PURE__*/React.createElement("select", {
+      value: form.type || "",
+      onChange: e => setOpsForm({
+        ...form,
+        type: e.target.value
+      }),
+      style: {
+        ...inp,
+        flex: 1
+      }
+    }, /*#__PURE__*/React.createElement("option", {
+      value: ""
+    }, "휴가명"), [...VACATION_TYPES, "교육", "출장", "기타"].filter((t, i, a) => a.indexOf(t) === i).map(t => /*#__PURE__*/React.createElement("option", {
+      key: t,
+      value: t
+    }, t)))), /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        gap: "6px",
+        marginTop: "6px"
+      }
+    }, /*#__PURE__*/React.createElement("input", {
+      value: form.memo || "",
+      maxLength: 12,
+      placeholder: "메모 (예: 야7) - 없으면 비워두세요",
+      onChange: e => setOpsForm({
+        ...form,
+        memo: e.target.value
+      }),
+      style: {
+        ...inp,
+        flex: 1
+      }
+    }), /*#__PURE__*/React.createElement("button", {
+      type: "button",
+      onClick: add,
+      style: {
+        fontSize: "13px",
+        fontWeight: 800,
+        color: "#fff",
+        background: "#b26a00",
+        border: "none",
+        borderRadius: "8px",
+        padding: "6px 12px",
+        cursor: "pointer"
+      }
+    }, "+ 추가"), /*#__PURE__*/React.createElement("button", {
+      type: "button",
+      onClick: () => setOpsForm(null),
+      style: {
+        fontSize: "13px",
+        color: "#666",
+        background: "#fff",
+        border: "1px solid #ccc",
+        borderRadius: "8px",
+        padding: "6px 8px",
+        cursor: "pointer"
+      }
+    }, "닫기")), /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: "11px",
+        color: "#a87a3a",
+        marginTop: "6px"
+      }
+    }, "기록용이에요 · 아래 저장을 눌러야 저장돼요 · 문서 출력에 나와요")));
+  };
   const renderChanges_ = (dateStr, day) => {
     const list = day.changes || [];
     const form = changeForm && changeForm.date === dateStr ? changeForm : null;
@@ -10851,7 +11093,7 @@ function FillStatusPanel({
           }
         }, r.emp.name), right);
       }));
-    }), renderChanges_(dateStr, day), day.recs.length > 0 && day.undecided.length > 0 && /*#__PURE__*/React.createElement("div", {
+    }), renderChanges_(dateStr, day), renderOps_(dateStr, day), day.recs.length > 0 && day.undecided.length > 0 && /*#__PURE__*/React.createElement("div", {
       style: {
         marginTop: "12px",
         fontSize: "13px",
@@ -10934,7 +11176,13 @@ function FillStatusPanel({
       },
       disabled: !!sharingDate,
       onClick: () => handleShare(dateStr)
-    }, sharingDate === dateStr ? "이미지 만드는 중..." : "📤 충당 내역 보내기 (카톡·문자)"), canClearFill && fillDays[dateStr] && /*#__PURE__*/React.createElement("button", {
+    }, sharingDate === dateStr ? "이미지 만드는 중..." : "📤 충당 내역 보내기 (카톡·문자)"), /*#__PURE__*/React.createElement("button", {
+      style: {
+        ...styles.button,
+        marginTop: "8px"
+      },
+      onClick: () => printFillDoc_(dateStr)
+    }, "🖨️ 문서 출력 (A4 · PDF 저장)"), canClearFill && fillDays[dateStr] && /*#__PURE__*/React.createElement("button", {
       style: {
         ...styles.button,
         marginTop: "8px",
@@ -10943,6 +11191,164 @@ function FillStatusPanel({
       },
       onClick: () => handleClearDay(dateStr)
     }, "🗑️ 이 날 충당 기록 지우기 (테스트용)")));
+  };
+
+  // 🖨️ 문서 출력 - 그날 충당표를 "교번운용 현황" 종이 양식처럼 A4 한 장으로 인쇄(또는 PDF 저장)해요
+  const printFillDoc_ = dateStr => {
+    if (isDirty(dateStr) && !confirm("저장하지 않은 내용은 문서에 들어가지 않아요.\n저장된 내용으로 출력할까요?")) return;
+    const day = buildDay(dateStr, false);
+    const info = fillDays[dateStr] || null;
+    const esc = v => String(v == null ? "" : v).replace(/[&<>"]/g, ch => ({
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;"
+    })[ch]);
+    const fillText = f => isSpecialFillCode_(branch, f) ? "🚆 " + f : f;
+    const noNeedCode = c => !c || /^대/.test(c) || /~$/.test(c) || /^휴/.test(c) || c === "미지정";
+    const rowsAll = day.rows || [];
+    const coverOf = dia => rowsAll.find(r => r.fill && r.fill === dia && day.isFill(r.fill));
+    // 유고내역 - 휴가자별 충당1(전날 야간 이어서 하는 사람) / 충당2(최종으로 메운 사람)
+    const yugo = (day.needs || []).filter(n => !n.vacancy).map(n => {
+      const out = {
+        name: n.name,
+        type: n.type,
+        dia: n.dia,
+        c1n: "",
+        c1d: "",
+        c2n: "",
+        c2d: ""
+      };
+      if (n.noNeed) return out;
+      const r = coverOf(n.dia);
+      if (!r) return out;
+      if (r.nightCarry) {
+        out.c1n = r.emp.name;
+        out.c1d = r.code || "";
+        if (noNeedCode(r.code)) out.c2n = "又";else {
+          const r2 = coverOf(r.code);
+          if (r2) {
+            out.c2n = r2.emp.name;
+            out.c2d = r2.label || "";
+          }
+        }
+      } else {
+        out.c2n = r.emp.name;
+        out.c2d = r.label || "";
+      }
+      return out;
+    });
+    const standbyText = r => {
+      const f = r.fill || "";
+      if (f === "又") return ["又", r.note || ""];
+      if (f === "대기휴무") return ["대기휴무", r.note || ""];
+      if (r.nightCarry) return [f, `전일 ${r.carryFrom} 충당`];
+      if (f === "대기확정") return [isNightShiftCode(r.code, branch) ? "야간대기" : "대기", ""];
+      if (day.isFill(f)) return [fillText(f), ""];
+      if (r.off && r.code && !f) return [r.code, ""];
+      return ["", ""];
+    };
+    const standby = rowsAll.filter(r => r.group === "대기");
+    const sRows = rowsAll.filter(r => r.group === "S");
+    const hyuRows = rowsAll.filter(r => r.group === "휴충당");
+    const changes = (day.changes || []).filter(c => c && c.a);
+    const ops = (day.opsLeaves || []).filter(o => o && o.name);
+    const opsLines = Math.max(1, Math.ceil(ops.length / 2));
+    // A4 한 장에 들어가게 줄 수에 맞춰 줄 높이·글자 크기를 줄여요
+    const sCount = Math.max(4, sRows.length);
+    let yugoLines = Math.max(yugo.length, 3);
+    const fixedLines = 2 + 1 + (opsLines + 1) + standby.length + sCount + (hyuRows.length ? hyuRows.length + 1 : 0) + (changes.length ? changes.length + 1 : 0) + 6;
+    const maxLines = 40;
+    yugoLines = Math.max(yugoLines, Math.min(10, maxLines - fixedLines));
+    const total = fixedLines + yugoLines;
+    const rowMm = Math.max(4.2, Math.min(7, 235 / total));
+    const fontPx = rowMm >= 6 ? 12 : rowMm >= 5 ? 10.5 : 9;
+    const d = new Date(dateStr + "T00:00:00");
+    const dt = getDayType(dateStr, window.__vacHolidaySet || holidaySet);
+    const wd = WEEKDAYS[d.getDay()] + "요일" + (dt === "휴일" && d.getDay() !== 0 ? " (공휴일)" : "");
+    // 모든 칸이 같은 세로줄에 맞도록 8칸 틀을 같이 써요 (구분 / 성명 / 휴가명 / DIA / 충당1 성명 / DIA / 충당2 성명 / DIA)
+    const COLG = '<colgroup><col style="width:9mm"><col style="width:25mm"><col style="width:37mm"><col style="width:18mm"><col style="width:30mm"><col style="width:18mm"><col style="width:35mm"><col style="width:18mm"></colgroup>';
+    const td = (v, cls, span) => `<td${cls ? ` class="${cls}"` : ""}${span ? ` colspan="${span}"` : ""}>${esc(v)}</td>`;
+    let yugoHtml = yugo.map(y => `<tr>${td(y.name)}${td(y.type)}${td(y.dia)}${td(y.c1n)}${td(y.c1d)}${td(y.c2n)}${td(y.c2d)}</tr>`).join("");
+    for (let i = yugo.length; i < yugoLines; i++) yugoHtml += "<tr>" + "<td></td>".repeat(7) + "</tr>";
+    const sbHtml = standby.map(r => {
+      const [f, note] = standbyText(r);
+      return `<tr>${td(String(r.label || "").replace(/^대/, ""))}${td(r.emp.name, "", 2)}${td(f, "b", 2)}${td(note, "g", 2)}</tr>`;
+    }).join("") || `<tr><td colspan="7" class="g">-</td></tr>`;
+    let sHtml = "";
+    for (let i = 0; i < sCount; i++) {
+      const r = sRows[i];
+      const [f, note] = r ? standbyText(r) : ["", ""];
+      sHtml += `<tr>${i === 0 ? `<th class="side" rowspan="${sCount}">S</th>` : ""}${td(r ? String(r.label || "").replace(/^S/, "") : i + 1)}${td(r ? r.emp.name : "", "", 2)}${td(f, "b", 2)}${td(note, "g", 2)}</tr>`;
+    }
+    const hyuHtml = hyuRows.length ? `<table class="t">${COLG}<tr><th class="side" rowspan="${hyuRows.length + 1}">휴<br>충<br>당</th><th>교 번</th><th colspan="2">성 명</th><th colspan="2">충당 DIA</th><th colspan="2">비 고</th></tr>` + hyuRows.map(r => `<tr>${td(r.label)}${td(r.emp.name, "", 2)}${td(fillText(r.fill || ""), "b", 2)}${td("", "", 2)}</tr>`).join("") + "</table>" : "";
+    const chHtml = changes.length ? `<table class="t">${COLG}<tr><th class="side" rowspan="${changes.length + 1}">교<br>번<br>변<br>경</th><th colspan="4">변경 내용</th><th colspan="3">바뀐 뒤</th></tr>` + changes.map(c => {
+      const what = c.type === "swap" && c.b ? `${c.a.code} ${c.a.name} ⇄ ${c.b.code} ${c.b.name}` : `${c.a.name} ${c.a.code} → ${c.to}`;
+      const after = changeResultLines_(c).map(([code, name]) => `${name} ${code}`).join(" · ");
+      return `<tr><td class="l" colspan="4">${esc(what)}</td>${td(after, "", 3)}</tr>`;
+    }).join("") + "</table>" : "";
+    let opsHtml = "";
+    for (let i = 0; i < opsLines; i++) {
+      const pair = [ops[i * 2], ops[i * 2 + 1]];
+      opsHtml += "<tr>" + pair.map((o, k) => o ? `${td(o.name, "", k ? 2 : 0)}${td(o.type + (o.memo ? ` (${o.memo})` : ""), "", 2)}` : k ? `<td colspan="2"></td><td colspan="2"></td>` : `<td></td><td colspan="2"></td>`).join("") + "</tr>";
+    }
+    const sb = info && info.savedBy ? `<b>${esc(typeof ghostShow_ === "function" ? ghostShow_(info.savedBy) : info.savedBy)}</b><div class="sm">${info.savedAt ? esc(fmtStamp_(info.savedAt)) : ""}</div>` : `<span class="g">미확인</span>`;
+    const html = `<div class="doc">
+<div class="ttl">교번운용 현황</div>
+<div class="hd"><span>${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 <span class="wd">${esc(wd)}</span></span><span>${esc(branch)}승무팀 운용</span></div>
+<table class="t">${COLG}<tr><th class="side" rowspan="${yugoLines + 2}">유<br>고<br>내<br>역</th><th rowspan="2">성 명</th><th rowspan="2">휴가명</th><th rowspan="2" class="w0">DIA</th><th colspan="2">충당 1</th><th colspan="2">충당 2</th></tr>
+<tr><th>성 명</th><th class="w0">DIA</th><th>성 명</th><th class="w0">DIA</th></tr>${yugoHtml}</table>
+<table class="t">${COLG}<tr><th class="side" rowspan="${opsLines + 1}" style="line-height:1.2">운용<br>유고</th><th>성 명</th><th colspan="2">휴가명</th><th colspan="2">성 명</th><th colspan="2">휴가명</th></tr>${opsHtml}</table>
+<table class="t">${COLG}<tr><th class="side" rowspan="${Math.max(1, standby.length) + 1}">대<br><br>기</th><th>구 분</th><th colspan="2">성 명</th><th colspan="2">충당 DIA</th><th colspan="2">비 고</th></tr>${sbHtml}</table>
+<table class="t">${COLG}${sHtml}</table>
+${hyuHtml}${chHtml}
+<div class="cf"><table class="t" style="width:auto"><tr><th style="padding:1mm 5mm">충당 확인</th></tr><tr><td style="padding:2mm 6mm;height:auto">${sb}</td></tr></table></div>
+<div class="pt">출력 ${esc(fmtStamp_(new Date().toISOString()))}</div>
+</div>`;
+    const css = `@page{size:A4 portrait;margin:10mm}
+@media screen{#fillPrintRoot{display:none}}
+@media print{body>*:not(#fillPrintRoot){display:none!important}html,body{background:#fff!important;height:auto!important;overflow:visible!important}#fillPrintRoot{display:block!important}}
+#fillPrintRoot .doc{font-family:sans-serif;color:#000;width:190mm;margin:0 auto;-webkit-print-color-adjust:exact;print-color-adjust:exact;page-break-inside:avoid}
+#fillPrintRoot .ttl{text-align:center;font-size:20px;font-weight:800;letter-spacing:5px;margin-bottom:3mm}
+#fillPrintRoot .hd{display:flex;justify-content:space-between;font-size:13px;font-weight:700;margin-bottom:1.5mm}
+#fillPrintRoot .wd{background:#e8dcff;padding:0 4px}
+#fillPrintRoot .t{width:100%;border-collapse:collapse;table-layout:fixed;margin-top:-1px;font-size:${fontPx}px}
+#fillPrintRoot .t td,#fillPrintRoot .t th{border:1px solid #333;padding:0 1mm;text-align:center;height:${rowMm.toFixed(1)}mm;font-weight:400;overflow:hidden;white-space:nowrap}
+#fillPrintRoot .t th{background:#f1f1f1;font-weight:700}
+#fillPrintRoot .side{width:9mm;font-weight:700;line-height:1.35;background:#fafafa!important;white-space:normal!important}
+#fillPrintRoot .w0{width:14mm}#fillPrintRoot .w1{width:20mm}
+#fillPrintRoot .b{font-weight:800}#fillPrintRoot .g{color:#666}#fillPrintRoot .l{text-align:left}
+#fillPrintRoot .sm{font-size:9px;color:#444}
+#fillPrintRoot .cf{display:flex;justify-content:flex-end;margin-top:3mm}
+#fillPrintRoot .pt{text-align:right;font-size:9px;color:#777;margin-top:1.5mm}`;
+    try {
+      document.getElementById("fillPrintRoot")?.remove();
+      document.getElementById("fillPrintStyle")?.remove();
+    } catch (_) {}
+    const st = document.createElement("style");
+    st.id = "fillPrintStyle";
+    st.textContent = css;
+    document.head.appendChild(st);
+    const root = document.createElement("div");
+    root.id = "fillPrintRoot";
+    root.innerHTML = html;
+    document.body.appendChild(root);
+    const cleanup = () => {
+      try {
+        root.remove();
+        st.remove();
+      } catch (_) {}
+      window.removeEventListener("afterprint", cleanup);
+    };
+    window.addEventListener("afterprint", cleanup);
+    setTimeout(() => {
+      try {
+        window.print();
+      } catch (err) {
+        alert("이 기기에서는 인쇄 창을 열 수 없어요. 크롬이나 사파리 브라우저에서 다시 시도해 주세요.");
+        cleanup();
+      }
+    }, 50);
   };
 
   // 📤 충당 내역 보내기 - 그날 충당표를 이미지로 만들어 폰 공유창(카톡·문자 등)을 바로 열어요
