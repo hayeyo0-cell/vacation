@@ -10020,6 +10020,8 @@ function FillStatusPanel({
     const changes = draft.__changes !== undefined ? draft.__changes : fillDays[dateStr] && Array.isArray(fillDays[dateStr].changes) ? fillDays[dateStr].changes : [];
     // 👷 운용유고 - 기록용 (교번앱 반영·알림·확정 계산에는 안 들어가요)
     const opsLeaves = draft.__ops !== undefined ? draft.__ops : fillDays[dateStr] && Array.isArray(fillDays[dateStr].opsLeaves) ? fillDays[dateStr].opsLeaves : [];
+    // 📝 비고 - 특별한 사유·전달사항 (기록용)
+    const memo = draft.__memo !== undefined ? draft.__memo : fillDays[dateStr] && typeof fillDays[dateStr].memo === "string" ? fillDays[dateStr].memo : "";
     const changedCode = {}; // 이름 → 바뀐 교번
     changes.forEach(c => {
       if (!c || !c.a) return;
@@ -10205,6 +10207,7 @@ function FillStatusPanel({
       undecided,
       changes,
       opsLeaves,
+      memo,
       done: recs.length > 0 && missing.length === 0 && unconfirmed.length === 0 && undecided.length === 0
     };
   };
@@ -10248,6 +10251,7 @@ function FillStatusPanel({
       rows: rowsOut,
       changes: day.changes || [],
       opsLeaves: day.opsLeaves || [],
+      memo: String(day.memo || "").trim(),
       vacs: vacsOut,
       missing: day.missing,
       savedAt: new Date().toISOString(),
@@ -10623,6 +10627,52 @@ function FillStatusPanel({
       }
     }, "기록용이에요 · 아래 저장을 눌러야 저장돼요 · 문서 출력에 나와요")));
   };
+  // 📝 비고 입력 - 특별한 사유·전달사항 (문서 출력 맨 아래에 나와요)
+  const renderMemo_ = (dateStr, day) => /*#__PURE__*/React.createElement("div", {
+    style: {
+      border: "1px solid #c9c4b8",
+      background: "#FAF9F5",
+      borderRadius: "10px",
+      padding: "10px",
+      marginTop: "10px"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: "14px",
+      fontWeight: 800,
+      color: "#444",
+      marginBottom: "6px"
+    }
+  }, "📝 비고"), /*#__PURE__*/React.createElement("textarea", {
+    value: day.memo || "",
+    maxLength: 200,
+    rows: 2,
+    placeholder: "특별한 사유·전달사항 (예: 병가 기간, 임시열차 운행 등)",
+    onChange: e => setDrafts(prev => ({
+      ...prev,
+      [dateStr]: {
+        ...(prev[dateStr] || {}),
+        __memo: e.target.value
+      }
+    })),
+    style: {
+      width: "100%",
+      boxSizing: "border-box",
+      border: "1px solid #ccc",
+      borderRadius: "8px",
+      padding: "8px",
+      fontSize: "14px",
+      lineHeight: 1.5,
+      resize: "vertical",
+      fontFamily: "inherit"
+    }
+  }), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: "11px",
+      color: "#888",
+      marginTop: "4px"
+    }
+  }, "기록용이에요 · 아래 저장을 눌러야 저장돼요 · 문서 출력에 나와요"));
   const renderChanges_ = (dateStr, day) => {
     const list = day.changes || [];
     const form = changeForm && changeForm.date === dateStr ? changeForm : null;
@@ -11093,7 +11143,7 @@ function FillStatusPanel({
           }
         }, r.emp.name), right);
       }));
-    }), renderChanges_(dateStr, day), renderOps_(dateStr, day), day.recs.length > 0 && day.undecided.length > 0 && /*#__PURE__*/React.createElement("div", {
+    }), renderChanges_(dateStr, day), renderOps_(dateStr, day), renderMemo_(dateStr, day), day.recs.length > 0 && day.undecided.length > 0 && /*#__PURE__*/React.createElement("div", {
       style: {
         marginTop: "12px",
         fontSize: "13px",
@@ -11207,7 +11257,7 @@ function FillStatusPanel({
     const fillText = f => isSpecialFillCode_(branch, f) ? "🚆 " + f : f;
     const noNeedCode = c => !c || /^대/.test(c) || /~$/.test(c) || /^휴/.test(c) || c === "미지정";
     const rowsAll = day.rows || [];
-    const coverOf = dia => rowsAll.find(r => r.fill && r.fill === dia && day.isFill(r.fill));
+    const coverOf = dia => rowsAll.find(r => r.fill && r.fill === dia && day.isFill(r.fill)); // 휴충당도 충당 2 칸에 적고, 아래 휴충당 칸에도 한 번 더 적어요
     // 유고내역 - 휴가자별 충당1(전날 야간 이어서 하는 사람) / 충당2(최종으로 메운 사람)
     const yugo = (day.needs || []).filter(n => !n.vacancy).map(n => {
       const out = {
@@ -11253,11 +11303,13 @@ function FillStatusPanel({
     const hyuRows = rowsAll.filter(r => r.group === "휴충당");
     const changes = (day.changes || []).filter(c => c && c.a);
     const ops = (day.opsLeaves || []).filter(o => o && o.name);
+    const memoText = String(day.memo || "").trim();
+    const memoLines = Math.max(2, Math.min(5, memoText.split("\n").reduce((a, l) => a + Math.max(1, Math.ceil(l.length / 60)), 0)));
     const opsLines = Math.max(1, Math.ceil(ops.length / 2));
     // A4 한 장에 들어가게 줄 수에 맞춰 줄 높이·글자 크기를 줄여요
     const sCount = Math.max(4, sRows.length);
     let yugoLines = Math.max(yugo.length, 3);
-    const fixedLines = 2 + 1 + (opsLines + 1) + standby.length + sCount + (hyuRows.length ? hyuRows.length + 1 : 0) + (changes.length ? changes.length + 1 : 0) + 6;
+    const fixedLines = 2 + 1 + memoLines + (opsLines + 1) + standby.length + sCount + (hyuRows.length ? hyuRows.length + 1 : 0) + (changes.length ? changes.length + 1 : 0) + 6;
     const maxLines = 40;
     yugoLines = Math.max(yugoLines, Math.min(10, maxLines - fixedLines));
     const total = fixedLines + yugoLines;
@@ -11281,7 +11333,10 @@ function FillStatusPanel({
       const [f, note] = r ? standbyText(r) : ["", ""];
       sHtml += `<tr>${i === 0 ? `<th class="side" rowspan="${sCount}">S</th>` : ""}${td(r ? String(r.label || "").replace(/^S/, "") : i + 1)}${td(r ? r.emp.name : "", "", 2)}${td(f, "b", 2)}${td(note, "g", 2)}</tr>`;
     }
-    const hyuHtml = hyuRows.length ? `<table class="t">${COLG}<tr><th class="side" rowspan="${hyuRows.length + 1}">휴<br>충<br>당</th><th>교 번</th><th colspan="2">성 명</th><th colspan="2">충당 DIA</th><th colspan="2">비 고</th></tr>` + hyuRows.map(r => `<tr>${td(r.label)}${td(r.emp.name, "", 2)}${td(fillText(r.fill || ""), "b", 2)}${td("", "", 2)}</tr>`).join("") + "</table>" : "";
+    const hyuHtml = hyuRows.length ? `<table class="t">${COLG}<tr><th class="side" rowspan="${hyuRows.length + 1}">휴<br>충<br>당</th><th>교 번</th><th colspan="2">성 명</th><th colspan="2">충당 DIA</th><th colspan="2">비 고</th></tr>` + hyuRows.map(r => {
+      const n = (day.needs || []).find(x => x.dia && x.dia === r.fill);
+      return `<tr>${td(r.label)}${td(r.emp.name, "", 2)}${td(fillText(r.fill || ""), "b", 2)}${td(n ? `${n.name} ${n.vacancy ? "" : n.type + " "}자리`.replace(/\s+자리$/, " 자리") : "", "g", 2)}</tr>`;
+    }).join("") + "</table>" : "";
     const chHtml = changes.length ? `<table class="t">${COLG}<tr><th class="side" rowspan="${changes.length + 1}">교<br>번<br>변<br>경</th><th colspan="4">변경 내용</th><th colspan="3">바뀐 뒤</th></tr>` + changes.map(c => {
       const what = c.type === "swap" && c.b ? `${c.a.code} ${c.a.name} ⇄ ${c.b.code} ${c.b.name}` : `${c.a.name} ${c.a.code} → ${c.to}`;
       const after = changeResultLines_(c).map(([code, name]) => `${name} ${code}`).join(" · ");
@@ -11302,6 +11357,7 @@ function FillStatusPanel({
 <table class="t">${COLG}<tr><th class="side" rowspan="${Math.max(1, standby.length) + 1}">대<br><br>기</th><th>구 분</th><th colspan="2">성 명</th><th colspan="2">충당 DIA</th><th colspan="2">비 고</th></tr>${sbHtml}</table>
 <table class="t">${COLG}${sHtml}</table>
 ${hyuHtml}${chHtml}
+<table class="t">${COLG}<tr><th class="side" style="height:${(memoLines * rowMm).toFixed(1)}mm;line-height:1.6">비<br>고</th><td colspan="7" class="l memo">${esc(memoText).replace(/\n/g, "<br>")}</td></tr></table>
 <div class="cf"><table class="t" style="width:auto"><tr><th style="padding:1mm 5mm">충당 확인</th></tr><tr><td style="padding:2mm 6mm;height:auto">${sb}</td></tr></table></div>
 <div class="pt">출력 ${esc(fmtStamp_(new Date().toISOString()))}</div>
 </div>`;
@@ -11318,6 +11374,7 @@ ${hyuHtml}${chHtml}
 #fillPrintRoot .side{width:9mm;font-weight:700;line-height:1.35;background:#fafafa!important;white-space:normal!important}
 #fillPrintRoot .w0{width:14mm}#fillPrintRoot .w1{width:20mm}
 #fillPrintRoot .b{font-weight:800}#fillPrintRoot .g{color:#666}#fillPrintRoot .l{text-align:left}
+#fillPrintRoot .t td.memo{text-align:left;white-space:normal;vertical-align:top;line-height:1.5;padding:1.5mm 2mm;height:auto}
 #fillPrintRoot .sm{font-size:9px;color:#444}
 #fillPrintRoot .cf{display:flex;justify-content:flex-end;margin-top:3mm}
 #fillPrintRoot .pt{text-align:right;font-size:9px;color:#777;margin-top:1.5mm}`;
