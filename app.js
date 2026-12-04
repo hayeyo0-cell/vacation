@@ -10927,12 +10927,14 @@ function FillStatusPanel({
     return /*#__PURE__*/React.createElement("div", {
       key: dateStr,
       style: {
-        flex: "1 1 0",
+        // PC 3칸 - 가운데(선택한 날)를 1.6배 넓게, 전날·다음날은 살짝 흐리게
+        flex: isWide && isMain ? "1.6 1.6 0" : "1 1 0",
         minWidth: 0,
         boxSizing: "border-box",
         ...(isWide ? {
           height: "100%",
           overflowY: "auto",
+          opacity: isMain ? 1 : 0.85,
           padding: "12px",
           borderRadius: "12px",
           background: isMain ? "#fff" : "#fafafa",
