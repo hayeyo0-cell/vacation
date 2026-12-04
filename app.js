@@ -770,6 +770,7 @@ async function hashPin(id, pin) {
 /* ------------------------------------------------------------------ */
 /* 공통 스타일                                                          */
 /* ------------------------------------------------------------------ */
+const LOGIN_BG_ = "url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 120 120%22%3E%3Ccircle cx=%2260%22 cy=%2260%22 r=%2234%22 fill=%22%23FFC107%22 opacity=%22.2%22/%3E%3C/svg%3E\") right 8% top 6% / 34% auto no-repeat, url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 400 230%22%3E%3Cg opacity=%22.24%22%3E%3Cpath d=%22M0 120 Q50 105 100 120 T200 120 T300 120 T400 120 V230 H0Z%22 fill=%22%234FC3F7%22/%3E%3Cpath d=%22M0 145 Q50 132 100 145 T200 145 T300 145 T400 145 V230 H0Z%22 fill=%22%2381D4FA%22/%3E%3Crect y=%22180%22 width=%22400%22 height=%2250%22 fill=%22%23FFE0B2%22/%3E%3Cpath d=%22M0 180 Q100 172 200 180 T400 180%22 fill=%22%23FFE0B2%22/%3E%3C/g%3E%3Cg opacity=%22.26%22 transform=%22translate%28268 108%29%22%3E%3Crect x=%220%22 y=%2222%22 width=%2252%22 height=%2244%22 rx=%228%22 fill=%22%23FF7043%22/%3E%3Crect x=%2217%22 y=%2210%22 width=%2218%22 height=%2214%22 rx=%224%22 fill=%22none%22 stroke=%22%235D4037%22 stroke-width=%224%22/%3E%3Crect x=%220%22 y=%2238%22 width=%2252%22 height=%225%22 fill=%22%23BF360C%22/%3E%3Ccircle cx=%2210%22 cy=%2270%22 r=%224%22 fill=%22%23424242%22/%3E%3Ccircle cx=%2242%22 cy=%2270%22 r=%224%22 fill=%22%23424242%22/%3E%3Cline x1=%2278%22 y1=%2276%22 x2=%2278%22 y2=%2218%22 stroke=%22%236D4C41%22 stroke-width=%223.5%22 stroke-linecap=%22round%22/%3E%3Cpath d=%22M52 24 Q78 -8 104 24 Q91 17 78 24 Q65 17 52 24Z%22 fill=%22%23EC407A%22/%3E%3C/g%3E%3Cg opacity=%22.22%22%3E%3Cpath d=%22M40 40 q9-9 18 0 q9-9 18 0%22 stroke=%22%234FC3F7%22 stroke-width=%223%22 fill=%22none%22 stroke-linecap=%22round%22/%3E%3Cpath d=%22M110 22 q6-6 12 0 q6-6 12 0%22 stroke=%22%234FC3F7%22 stroke-width=%222.5%22 fill=%22none%22 stroke-linecap=%22round%22/%3E%3C/g%3E%3C/svg%3E\") center bottom / 100% auto no-repeat, linear-gradient(180deg, #EAF6FD 0%, #F7F4EE 55%, #FFF4E3 100%)";
 const styles = {
   screen: {
     minHeight: "100vh",
@@ -777,7 +778,10 @@ const styles = {
     flexDirection: "column",
     alignItems: "center",
     justifyContent: "center",
-    padding: "24px"
+    padding: "24px",
+    boxSizing: "border-box",
+    // 🏖️ 첫 화면(이름 선택·PIN·승인 대기) 연한 휴가 배경 - 앱 코드 안에 그린 그림이라 파일·읽기 사용량 없음
+    background: LOGIN_BG_
   },
   title: {
     fontSize: "22px",
