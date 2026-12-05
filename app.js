@@ -4077,6 +4077,8 @@ function MainScreen({
 
   // 야간 근무 신청 시 - 다음날이 이미 꽉 차서 비번 자리를 못 받는 경우를 미리 확인
   const isNightFormEntry = selectedDate && isNightShiftCode(formDia, currentUser.branch);
+  // 🎋 명절 첫날 전날 야간 - 다음날(명절 첫날) 비번을 미리 차지하게 되니 신청을 막아요 (병가·공가는 예외, 운용 대신 기록은 가능)
+  const nightBeforeLottery = !!(isNightFormEntry && nextDateStr && lotteryDates.has(nextDateStr) && NIGHT_COMPANION_TYPE_MAP[formType] && !/^(병가|공가)/.test(formType));
   const nightNextDayBlock = isNightFormEntry && nextDateStr && isCapacityType(formType) ? (() => {
     const nextDayActive = (monthMap[nextDateStr] || []).filter(v => v.branch === currentUser.branch && v.status !== "취소됨");
     // 비번을 먼저 신청해둔 경우 - 비번 자리는 이미 확보돼 있으니 다음날 정원 확인이 필요 없어요
@@ -4225,6 +4227,11 @@ function MainScreen({
     const companionType = NIGHT_COMPANION_TYPE_MAP[formType];
     // 🆕 다음날이 명절 추첨 날짜면 비번을 자동으로 넣지 않아요 (명절 첫날 비번 선점 방지)
     const nextIsLottery = !!(nextDateStr && lotteryDates.has(nextDateStr));
+    if (nightBeforeLottery) {
+      setSaving(false);
+      alert(`다음날(${nextDateStr})이 명절 추첨 날짜라, 전날 야간은 신청할 수 없어요.`);
+      return;
+    }
     if (isNightFormEntry && companionType && nextIsLottery && !confirm(`다음날(${nextDateStr})은 명절 추첨 날짜라 비번(${companionType})은 자동으로 등록되지 않아요.\n명절 첫날 비번은 추첨으로도 응모할 수 없어요.\n\n야간만 신청할까요?`)) {
       setSaving(false);
       return;
@@ -5773,10 +5780,17 @@ function MainScreen({
         color: "#e02020",
         fontWeight: 700
       }
-    }, "🌙 야간 근무라 다음날(", nextDateStr, ")이 비번으로 이어지는데, 다음날 자리가 이미 다 차서 신청할 수 없어요.")), /*#__PURE__*/React.createElement("button", {
+    }, "🌙 야간 근무라 다음날(", nextDateStr, ")이 비번으로 이어지는데, 다음날 자리가 이미 다 차서 신청할 수 없어요."), nightBeforeLottery && /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: "12px",
+        marginTop: "6px",
+        color: "#e02020",
+        fontWeight: 700
+      }
+    }, "🎋 다음날(", nextDateStr, ")이 명절 추첨 날짜라, 전날 야간은 신청할 수 없어요. (야간 다음날 비번으로 명절 첫날을 미리 차지하게 돼요)")), /*#__PURE__*/React.createElement("button", {
       style: modal.addBtn,
       onClick: handleSubmitRegister,
-      disabled: saving || nightNextDayBlock
+      disabled: saving || nightNextDayBlock || nightBeforeLottery
     }, saving ? "저장 중..." : "저장"), /*#__PURE__*/React.createElement("button", {
       style: modal.closeBtn,
       onClick: () => setShowRegisterForm(false)
