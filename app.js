@@ -5350,11 +5350,11 @@ function MainScreen({
   }, headerBtnInner_("📋", "충당 현황")))), currentUser.branch === "경산" && !isMidManager && !ghosting && lotteryBanner && (() => {
     // 명절 응모 배너 - 평소엔 안 보이고, 응모 기간·응모 후 명절이 끝날 때까지만 보여요
     const ev = lotteryBanner.event || {};
-    const title = `${ev.year ? ev.year + "년 " : ""}${ev.holidayName || "명절"}`;
+    const title = `${ev.year ? ev.year + " " : ""}${ev.holidayName || "명절"}`; // 폰에서 한 줄로 보이게 짧게 (예: 2027 설날)
     const end = String(ev.applyEnd || "");
     const endLabel = end.length >= 10 ? `${Number(end.slice(5, 7))}/${Number(end.slice(8, 10))} 마감` : "";
     const isOpen = lotteryBanner.kind === "open";
-    const text = isOpen ? `${title} 연휴 응모 중${endLabel ? " · " + endLabel : ""}` : lotteryBanner.kind === "result" ? `${title} 추첨 결과가 나왔어요` : `${title} 응모 완료 · 추첨 대기 중`;
+    const text = isOpen ? `${title} 응모 중${endLabel ? " · " + endLabel : ""}` : lotteryBanner.kind === "result" ? `${title} 추첨 결과가 나왔어요` : `${title} 응모 완료 · 추첨 대기 중`;
     const action = isOpen ? "응모하기" : lotteryBanner.kind === "result" ? "결과 보기" : "응모 확인";
     return /*#__PURE__*/React.createElement("button", {
       type: "button",
@@ -5382,7 +5382,11 @@ function MainScreen({
     }, "🎋"), /*#__PURE__*/React.createElement("span", {
       style: {
         flex: 1,
-        minWidth: 0
+        minWidth: 0,
+        whiteSpace: "nowrap",
+        overflow: "hidden",
+        textOverflow: "ellipsis",
+        fontSize: "clamp(11px, 3.6vw, 13px)"
       }
     }, text), /*#__PURE__*/React.createElement("span", {
       style: {
