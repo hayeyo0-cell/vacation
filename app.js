@@ -1771,7 +1771,7 @@ function App() {
     }, c)))), /*#__PURE__*/React.createElement("button", {
       style: styles.primaryButton,
       onClick: handleConfirmNameCode
-      }, "확인")), /*#__PURE__*/React.createElement("button", {
+    }, "확인")), /*#__PURE__*/React.createElement("button", {
       style: {
         ...styles.button,
         border: "none",
@@ -3548,7 +3548,7 @@ function MainScreen({
         return {
           date: d,
           done: true
-        };
+          };
       }
       const capacity = gyeongsanCapacity(me.branch, d, dayAct, window.__vacHolidaySet || holidaySet, act(addDaysStr_(d, -1)));
       const remain = capacity - dayAct.filter(v => isCapacityType(v.vacationType)).length;
@@ -7098,7 +7098,7 @@ function MainScreen({
   }, /*#__PURE__*/React.createElement("div", {
     style: {
       fontWeight: 700
-    }
+      }
   }, v.date, " (", weekdayShort(v.date), ") · ", v.name), /*#__PURE__*/React.createElement("div", {
     style: {
       color: "#666"
@@ -11501,17 +11501,20 @@ function FillStatusPanel({
     const changes = (day.changes || []).filter(c => c && c.a);
     const ops = (day.opsLeaves || []).filter(o => o && o.name);
     const memoText = String(day.memo || "").trim();
-    const memoLines = Math.max(2, Math.min(5, memoText.split("\n").reduce((a, l) => a + Math.max(1, Math.ceil(l.length / 60)), 0)));
-    const opsLines = Math.max(1, Math.ceil(ops.length / 2));
+    const memoLines = Math.max(3, Math.min(6, memoText.split("\n").reduce((a, l) => a + Math.max(1, Math.ceil(l.length / 60)), 0)));
+    const opsLines = Math.max(2, Math.ceil(ops.length / 2)); // 내근유고 기본 2줄
     // A4 한 장에 들어가게 줄 수에 맞춰 줄 높이·글자 크기를 줄여요
     const sCount = Math.max(4, sRows.length);
+    // A4 한 장을 아래 여백 없이 채우도록 - 실제 줄 수로 줄 높이를 계산해요 (표가 들어갈 높이 약 245mm)
+    const AVAIL_MM = 245;
     let yugoLines = Math.max(yugo.length, 3);
-    const fixedLines = 2 + 1 + memoLines + (opsLines + 1) + standby.length + sCount + (hyuRows.length ? hyuRows.length + 1 : 0) + (changes.length ? changes.length + 1 : 0) + 6;
-    const maxLines = 40;
-    yugoLines = Math.max(yugoLines, Math.min(10, maxLines - fixedLines));
-    const total = fixedLines + yugoLines;
-    const rowMm = Math.max(4.2, Math.min(7, 235 / total));
-    const fontPx = rowMm >= 6 ? 12 : rowMm >= 5 ? 10.5 : 9;
+    const otherRows = 2 + (opsLines + 1) + (Math.max(1, standby.length) + 1) + sCount + (hyuRows.length ? hyuRows.length + 1 : 0) + (changes.length ? changes.length + 1 : 0) + memoLines;
+    yugoLines = Math.max(yugoLines, Math.min(10, Math.floor(AVAIL_MM / 7.5) - otherRows)); // 유고내역 빈 줄은 최대 10줄까지 깔아요
+    const total = otherRows + yugoLines;
+    // 줄이 아주 많은 날(문양처럼 인원이 많을 때)은 줄 높이를 3.4mm까지 줄이고, 그래도 넘치면 문서 전체를 살짝 축소해서 항상 한 장에 맞춰요
+    let rowMm = Math.min(9, AVAIL_MM / total);
+    if (rowMm < 3.4) rowMm = 3.4;
+    const fontPx = rowMm >= 7 ? 13 : rowMm >= 6 ? 12 : rowMm >= 5 ? 10.5 : rowMm >= 4 ? 9 : 8;
     const d = new Date(dateStr + "T00:00:00");
     const dt = getDayType(dateStr, window.__vacHolidaySet || holidaySet);
     const wd = WEEKDAYS[d.getDay()] + "요일" + (dt === "휴일" && d.getDay() !== 0 ? " (공휴일)" : "");
@@ -11594,6 +11597,21 @@ ${hyuHtml}${chHtml}
       window.removeEventListener("afterprint", cleanup);
     };
     window.addEventListener("afterprint", cleanup);
+    // 실제로 그려진 높이를 재서 A4 한 장보다 길면 문서 전체를 그 비율만큼 줄여요 (항상 1장)
+    const fitOnePage = () => {
+      try {
+        const doc = root.querySelector(".doc");
+        if (!doc) return;
+        const prev = root.getAttribute("style") || "";
+        root.setAttribute("style", "display:block!important;position:absolute;left:-10000px;top:0;width:210mm;visibility:hidden");
+        doc.style.zoom = "";
+        const pageH = 297 * 96 / 25.4 - 6;
+        const h = doc.getBoundingClientRect().height;
+        if (h > pageH) doc.style.zoom = String(Math.max(0.5, Math.floor(pageH / h * 1000) / 1000));
+        root.setAttribute("style", prev);
+      } catch (_) {}
+    };
+    fitOnePage();
     setTimeout(() => {
       try {
         window.print();
@@ -12405,11 +12423,11 @@ function HyuchungdangAdminPanel({
 
   // "+ 휴충당 지정"으로 운용이 직접 등록한 건 - 사람을 잘못 골랐거나 할 때 완전히 지울 수 있어요.
   // (신청자 본인이 낸 건 아니라서 흔적을 남길 필요 없이 그냥 삭제해요)
-  const handleRemoveAssigned = r => {
+const handleRemoveAssigned = r => {
     if (!confirm(`${r.name}님으로 지정한 ${r.date} 휴충당을 완전히 삭제할까요?`)) return;
     window.HyuchungdangAPI.remove(r.id).then(() => {
       setAllRequests(prev => prev.filter(x => x.id !== r.id));
-      }).catch(err => alert("삭제 실패: " + (err && err.message ? err.message : err)));
+    }).catch(err => alert("삭제 실패: " + (err && err.message ? err.message : err)));
   };
   const openAssignForm = () => {
     setAssignTargetId("");
