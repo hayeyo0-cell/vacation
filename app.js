@@ -1768,7 +1768,7 @@ function App() {
     }, "교번 선택"), branchCodes.map(c => /*#__PURE__*/React.createElement("option", {
       key: c,
       value: c
-    }, c)))), /*#__PURE__*/React.createElement("button", {
+      }, c)))), /*#__PURE__*/React.createElement("button", {
       style: styles.primaryButton,
       onClick: handleConfirmNameCode
     }, "확인")), /*#__PURE__*/React.createElement("button", {
@@ -5308,7 +5308,7 @@ function MainScreen({
     style: cal.header
   }, /*#__PURE__*/React.createElement("div", {
     style: cal.headerTop
-  }, /*#__PURE__*/React.createElement("div", {
+    }, /*#__PURE__*/React.createElement("div", {
     style: {
       display: "flex",
       alignItems: "center"
@@ -7078,7 +7078,7 @@ function MainScreen({
       fontWeight: 700,
       marginBottom: "12px",
       textAlign: "center"
-    }
+      }
   }, "⏰ 5일 이내 확인 대기중인 신청 (", branchUpcomingUnconfirmed.length, "건)"), /*#__PURE__*/React.createElement("div", {
     style: {
       maxHeight: "50vh",
@@ -10150,7 +10150,7 @@ function FillStatusPanel({
   const buildDay = (dateStr, useDraft, noPrev) => {
     const draft = useDraft && drafts[dateStr] || {};
     // 대상자 미정 충당근무(시운전 등)는 휴가자가 아니라 빼요 - 대신 대기·휴충당 선택칸에 "📌 등록된 근무"로 나와요
-    const recs = sortRecordsForDisplay(vacs.filter(r => r.date === dateStr && !r.unassigned));
+    const recs = sortRecordsForDisplay(vacs.filter(r => r.date === dateStr && !r.unassigned && !r.hyuLinkId));
     const sCodes = S_CODE_MAP[branch] && S_CODE_MAP[branch][getDayType(dateStr, holidaySet)] || [];
     // 🔄 그날 교번변경 (운용이 입력) - 충당보다 먼저 적용해요. 저장 전 고치는 중이면 그 값으로.
     const changes = draft.__changes !== undefined ? draft.__changes : fillDays[dateStr] && Array.isArray(fillDays[dateStr].changes) ? fillDays[dateStr].changes : [];
@@ -10201,6 +10201,22 @@ function FillStatusPanel({
       const ra = diaRank(a.dia),
         rb = diaRank(b.dia);
       return ra[0] - rb[0] || ra[1] - rb[1] || a.dia.localeCompare(b.dia);
+    });
+    // 🚆 임시·특수 근무(시운전·임시열차 등) - 유고현황엔 "충당해야 할 근무"로 (근무 · 메모 · ✓) / 누가 맡았는지는 아래 충당 줄(휴충당·대기)에
+    vacs.filter(r => r.date === dateStr && r.status !== "취소됨" && (r.unassigned ? r.dia && r.dia !== "미지정" : r.hyuLinkId && r.hyuDuty)).forEach(r => {
+      const duty = String(r.unassigned ? r.dia : r.hyuDuty).trim();
+      if (!duty || needs.some(n => n.special && n.dia === duty)) return;
+      const t = String(r.vacationType || "");
+      const why = String(r.note || "").trim() || (t.startsWith("기타: ") && t.slice(4).trim() !== duty ? t.slice(4).trim() : "");
+      needs.push({
+        dia: duty,
+        name: why || "임시·특수 근무",
+        type: "",
+        special: true,
+        noNeed: false,
+        rest: false,
+        confirmed: true
+      });
     });
     const people = branchEmployees.map(e => ({
       emp: e,
@@ -10314,7 +10330,7 @@ function FillStatusPanel({
     const needDias = needs.filter(n => !n.noNeed).map(n => n.dia);
     const missing = needDias.filter(d => !covered.has(d));
     // 모든 휴가는 운용이 휴가승인신청에서 "확인"을 눌러야 끝난 걸로 봐요 (보통 2일 전에 확인)
-    const unconfirmed = needs.filter(n => !n.vacancy && !n.confirmed).map(n => n.dia || "미지정");
+    const unconfirmed = needs.filter(n => !n.vacancy && !n.special && !n.confirmed).map(n => n.dia || "미지정");
     // 대기 줄은 교번을 고르거나 "대기 확정"을 골라야 충당이 끝난 걸로 봐요 (미정이 남아 있으면 확정 안 됨)
     const undecided = rows.filter(r => r.group === "대기" && !r.off && !r.locked && (!r.fill || r.fill === "대기")).map(r => `${r.label} ${r.emp.name}`);
     // 휴가자별로 끝났는지 (충당 + 운용 확인) - "7명 중 3명 확정" 표시용
@@ -11157,7 +11173,6 @@ function FillStatusPanel({
         let extra = null;
         // 비번을 전날 야간 충당자가 이어서 하면 누가 하는지 적어요 (대4~·휴·일반 교번 모두)
         if (fr && fr.nightCarry) extra = `${fr.label} ${fr.emp.name} (전일 ${fr.carryFrom} 충당)`;
-        if (n.hyuDuty) extra = `휴충당 → 🚆 ${n.hyuDuty}`; // 🔗 쉬는 날 배정 = 휴충당으로 확정
         if (vac) {
           usedVacancy.add(vac);
           // 그 사람 원래 교번(예: 15d)이 비면, 그걸 채워야 ✓
@@ -11165,7 +11180,7 @@ function FillStatusPanel({
         }
         // 충당은 됐어도 운용 확인 전이면 "확인 전"
         if (state === "ok" && notConfirmed) state = "wait";
-        out.push(line("n" + i, n.dia, `${n.name} (${n.type})`, extra, state));
+        out.push(line("n" + i, n.special ? "🚆 " + n.dia : n.dia, n.special ? n.name : `${n.name} (${n.type})`, n.special ? null : extra, state));
       });
       // 비번 휴가 기록 없이 비게 된 교번이 있으면 맨 아래에
       day.needs.forEach((n, i) => {
@@ -11421,8 +11436,8 @@ function FillStatusPanel({
     // 유고내역 - 휴가자별 충당1(전날 야간 이어서 하는 사람) / 충당2(최종으로 메운 사람)
     const yugo = (day.needs || []).filter(n => !n.vacancy && !n.unassigned).map(n => { // 미지정 충당근무(시운전 등)는 유고가 아니라 빼요 - 필요하면 비고에
       const out = {
-        name: n.name,
-        type: n.type,
+        name: n.special ? "" : n.name,
+        type: n.special ? n.name : n.type,
         dia: n.dia,
         c1n: "",
         c1d: "",
@@ -12373,7 +12388,7 @@ function HyuchungdangAdminPanel({
     if (!confirm(`${r.name}님으로 지정한 ${r.date} 휴충당을 완전히 삭제할까요?`)) return;
     window.HyuchungdangAPI.remove(r.id).then(() => {
       setAllRequests(prev => prev.filter(x => x.id !== r.id));
-    }).catch(err => alert("삭제 실패: " + (err && err.message ? err.message : err)));
+      }).catch(err => alert("삭제 실패: " + (err && err.message ? err.message : err)));
   };
   const openAssignForm = () => {
     setAssignTargetId("");
