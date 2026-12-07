@@ -11557,10 +11557,10 @@ ${hyuHtml}${chHtml}
 <table class="t">${COLG}<tr><th class="side" style="height:${(memoLines * rowMm).toFixed(1)}mm;line-height:1.6">비<br>고</th><td colspan="7" class="l memo">${esc(memoText).replace(/\n/g, "<br>")}</td></tr></table>
 <div class="pt">출력 ${esc(fmtStamp_(new Date().toISOString()))}</div>
 </div>`;
-    const css = `@page{size:A4 portrait;margin:10mm}
+    const css = `@page{size:A4 portrait;margin:0}
 @media screen{#fillPrintRoot{display:none}}
-@media print{body>*:not(#fillPrintRoot){display:none!important}html,body{background:#fff!important;height:auto!important;overflow:visible!important}#fillPrintRoot{display:block!important}}
-#fillPrintRoot .doc{font-family:sans-serif;color:#000;width:190mm;margin:0 auto;-webkit-print-color-adjust:exact;print-color-adjust:exact;page-break-inside:avoid}
+@media print{body>*:not(#fillPrintRoot){display:none!important}html,body{background:#fff!important;height:auto!important;overflow:visible!important;margin:0!important;padding:0!important}#fillPrintRoot{display:block!important}}
+#fillPrintRoot .doc{font-family:sans-serif;color:#000;width:100%;max-width:210mm;box-sizing:border-box;padding:10mm 12mm 10mm 10mm;margin:0 auto;-webkit-print-color-adjust:exact;print-color-adjust:exact;page-break-inside:avoid}
 #fillPrintRoot .ttl{text-align:center;font-size:20px;font-weight:800;letter-spacing:5px;margin-bottom:3mm}
 #fillPrintRoot .hd{display:flex;justify-content:space-between;font-size:13px;font-weight:700;margin-bottom:1.5mm}
 #fillPrintRoot .wd{background:#e8dcff;padding:0 4px}
