@@ -1749,7 +1749,7 @@ function App() {
       onChange: e => {
         setPendingNameId(e.target.value);
         setPendingCode("");
-      }
+        }
     }, /*#__PURE__*/React.createElement("option", {
       value: ""
     }, "이름 선택"), [...nameOptions].sort((a, b) => a.name.localeCompare(b.name, "ko")).map(emp => /*#__PURE__*/React.createElement("option", {
@@ -3500,7 +3500,7 @@ function MainScreen({
         await registerVacPush_(me.branch, me.name);
       } catch (e) {
         pushMsg = "폰 알림은 등록하지 못했어요.\n(" + (e && e.message ? e.message : e) + ")\n대신 휴가앱을 열 때 팝업으로 알려드려요.";
-      }
+        }
       await window.WatchAPI.add(me.branch, dateStr, {
         id: me.id,
         name: me.name
@@ -7002,7 +7002,7 @@ function MainScreen({
       overflowY: "auto",
       marginBottom: "14px"
     }
-  }, branchUpcomingUnconfirmed.map(v => /*#__PURE__*/React.createElement("div", {
+    }, branchUpcomingUnconfirmed.map(v => /*#__PURE__*/React.createElement("div", {
     key: v.id,
     style: {
       background: "#fff7e6",
@@ -10504,7 +10504,7 @@ function FillStatusPanel({
         fontWeight: 800,
         color: "#8a5300"
       }
-    }, "👷 운용유고", list.length > 0 && /*#__PURE__*/React.createElement("span", {
+      }, "👷 운용유고", list.length > 0 && /*#__PURE__*/React.createElement("span", {
       style: {
         fontWeight: 400,
         fontSize: "12px",
@@ -11258,6 +11258,9 @@ function FillStatusPanel({
       style: {
         ...styles.primaryButton,
         marginTop: "10px",
+        display: "block",
+        marginLeft: "auto",
+        marginRight: "auto",
         opacity: saving ? 0.6 : 1
       },
       disabled: saving,
@@ -11266,6 +11269,9 @@ function FillStatusPanel({
       style: {
         ...styles.button,
         marginTop: "8px",
+        display: "block",
+        marginLeft: "auto",
+        marginRight: "auto",
         opacity: sharingDate ? 0.6 : 1
       },
       disabled: !!sharingDate,
@@ -11273,13 +11279,19 @@ function FillStatusPanel({
     }, sharingDate === dateStr ? "이미지 만드는 중..." : "📤 충당 내역 보내기 (카톡·문자)"), /*#__PURE__*/React.createElement("button", {
       style: {
         ...styles.button,
-        marginTop: "8px"
+        marginTop: "8px",
+        display: "block",
+        marginLeft: "auto",
+        marginRight: "auto"
       },
       onClick: () => printFillDoc_(dateStr)
     }, "🖨️ 문서 출력 (A4 · PDF 저장)"), canClearFill && fillDays[dateStr] && /*#__PURE__*/React.createElement("button", {
       style: {
         ...styles.button,
         marginTop: "8px",
+        display: "block",
+        marginLeft: "auto",
+        marginRight: "auto",
         color: "#c62828",
         borderColor: "#f3c4c4"
       },
