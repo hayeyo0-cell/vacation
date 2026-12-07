@@ -1768,10 +1768,10 @@ function App() {
     }, "교번 선택"), branchCodes.map(c => /*#__PURE__*/React.createElement("option", {
       key: c,
       value: c
-      }, c)))), /*#__PURE__*/React.createElement("button", {
+    }, c)))), /*#__PURE__*/React.createElement("button", {
       style: styles.primaryButton,
       onClick: handleConfirmNameCode
-    }, "확인")), /*#__PURE__*/React.createElement("button", {
+      }, "확인")), /*#__PURE__*/React.createElement("button", {
       style: {
         ...styles.button,
         border: "none",
@@ -5308,7 +5308,7 @@ function MainScreen({
     style: cal.header
   }, /*#__PURE__*/React.createElement("div", {
     style: cal.headerTop
-    }, /*#__PURE__*/React.createElement("div", {
+  }, /*#__PURE__*/React.createElement("div", {
     style: {
       display: "flex",
       alignItems: "center"
@@ -7078,7 +7078,7 @@ function MainScreen({
       fontWeight: 700,
       marginBottom: "12px",
       textAlign: "center"
-      }
+    }
   }, "⏰ 5일 이내 확인 대기중인 신청 (", branchUpcomingUnconfirmed.length, "건)"), /*#__PURE__*/React.createElement("div", {
     style: {
       maxHeight: "50vh",
@@ -10039,7 +10039,7 @@ function FillStatusPanel({
       __changes: list
     }
   }));
-  // 👷 운용유고 (운용원 휴가 등 기록용) 입력창 { date, name, custom, type, memo }
+  // 👷 내근유고 (운용원 휴가 등 기록용) 입력창 { date, name, custom, type, memo }
   const [opsForm, setOpsForm] = useState(null);
   const setOpsDraft_ = (dateStr, list) => setDrafts(prev => ({
     ...prev,
@@ -10154,7 +10154,7 @@ function FillStatusPanel({
     const sCodes = S_CODE_MAP[branch] && S_CODE_MAP[branch][getDayType(dateStr, holidaySet)] || [];
     // 🔄 그날 교번변경 (운용이 입력) - 충당보다 먼저 적용해요. 저장 전 고치는 중이면 그 값으로.
     const changes = draft.__changes !== undefined ? draft.__changes : fillDays[dateStr] && Array.isArray(fillDays[dateStr].changes) ? fillDays[dateStr].changes : [];
-    // 👷 운용유고 - 기록용 (교번앱 반영·알림·확정 계산에는 안 들어가요)
+    // 👷 내근유고 - 기록용 (교번앱 반영·알림·확정 계산에는 안 들어가요)
     const opsLeaves = draft.__ops !== undefined ? draft.__ops : fillDays[dateStr] && Array.isArray(fillDays[dateStr].opsLeaves) ? fillDays[dateStr].opsLeaves : [];
     // 📝 비고 - 특별한 사유·전달사항 (기록용)
     const memo = draft.__memo !== undefined ? draft.__memo : fillDays[dateStr] && typeof fillDays[dateStr].memo === "string" ? fillDays[dateStr].memo : "";
@@ -10363,7 +10363,9 @@ function FillStatusPanel({
       changes,
       opsLeaves,
       memo,
-      done: recs.length > 0 && missing.length === 0 && unconfirmed.length === 0 && undecided.length === 0
+      // 그날 처리할 건수 = 휴가자 + 🚆 임시·특수 근무 (휴가자가 없어도 임시열차만 있으면 보여야 해요)
+      count: needs.filter(n => !n.vacancy).length,
+      done: needs.filter(n => !n.vacancy).length > 0 && missing.length === 0 && unconfirmed.length === 0 && undecided.length === 0
     };
   };
   const isDirty = dateStr => !!(drafts[dateStr] && Object.keys(drafts[dateStr]).length);
@@ -10553,7 +10555,7 @@ function FillStatusPanel({
 
   // 하루치 칸 (휴대폰은 이것 하나, PC는 전날·당일·다음날 3개)
   // 🔄 교번변경 칸 - 평소엔 "+ 교번변경 추가" 버튼만, 입력하면 목록으로
-  // 👷 운용유고 입력 - 운용원 휴가 등을 그날 기록으로 남겨요 (문서 출력에 나와요)
+  // 👷 내근유고 입력 - 운용원 휴가 등을 그날 기록으로 남겨요 (문서 출력에 나와요)
   const renderOps_ = (dateStr, day) => {
     const list = day.opsLeaves || [];
     const form = opsForm && opsForm.date === dateStr ? opsForm : null;
@@ -10592,6 +10594,7 @@ function FillStatusPanel({
         date: dateStr,
         name: "",
         custom: false,
+        typeCustom: false,
         type: "",
         memo: ""
       });
@@ -10617,7 +10620,7 @@ function FillStatusPanel({
         fontWeight: 800,
         color: "#8a5300"
       }
-    }, "👷 운용유고", list.length > 0 && /*#__PURE__*/React.createElement("span", {
+    }, "👷 내근유고", list.length > 0 && /*#__PURE__*/React.createElement("span", {
       style: {
         fontWeight: 400,
         fontSize: "12px",
@@ -10716,9 +10719,25 @@ function FillStatusPanel({
       value: n
     }, n)), /*#__PURE__*/React.createElement("option", {
       value: "__custom"
-    }, "✏️ 직접 입력")), /*#__PURE__*/React.createElement("select", {
+    }, "✏️ 직접 입력")), form.typeCustom ? /*#__PURE__*/React.createElement("input", {
       value: form.type || "",
+      maxLength: 10,
+      placeholder: "휴가명 직접 입력",
       onChange: e => setOpsForm({
+        ...form,
+        type: e.target.value
+      }),
+      style: {
+        ...inp,
+        flex: 1
+      }
+    }) : /*#__PURE__*/React.createElement("select", {
+      value: form.type || "",
+      onChange: e => e.target.value === "__custom" ? setOpsForm({
+        ...form,
+        typeCustom: true,
+        type: ""
+      }) : setOpsForm({
         ...form,
         type: e.target.value
       }),
@@ -10731,7 +10750,9 @@ function FillStatusPanel({
     }, "휴가명"), [...VACATION_TYPES, "교육", "출장", "기타"].filter((t, i, a) => a.indexOf(t) === i).map(t => /*#__PURE__*/React.createElement("option", {
       key: t,
       value: t
-    }, t)))), /*#__PURE__*/React.createElement("div", {
+    }, t)), /*#__PURE__*/React.createElement("option", {
+      value: "__custom"
+    }, "✏️ 직접 입력"))), /*#__PURE__*/React.createElement("div", {
       style: {
         display: "flex",
         gap: "6px",
@@ -11092,7 +11113,7 @@ function FillStatusPanel({
         color: "#aaa",
         marginLeft: "6px"
       }
-    }, dateStr < selectedDate ? "전날" : "다음날")), day.recs.length > 0 && /*#__PURE__*/React.createElement("span", {
+    }, dateStr < selectedDate ? "전날" : "다음날")), day.count > 0 && /*#__PURE__*/React.createElement("span", {
       style: {
         fontSize: "12px",
         fontWeight: 800,
@@ -11101,7 +11122,7 @@ function FillStatusPanel({
         padding: "2px 10px",
         background: day.done ? "#1caa5c" : "#e08a20"
       }
-    }, day.done ? `확정 ${day.recs.length}` : day.doneCount > 0 ? `신청 ${day.recs.length} · 확정 ${day.doneCount}` : `신청 ${day.recs.length}`)), day.recs.length === 0 ? /*#__PURE__*/React.createElement("div", {
+    }, day.done ? `확정 ${day.count}` : day.doneCount > 0 ? `신청 ${day.count} · 확정 ${day.doneCount}` : `신청 ${day.count}`)), day.count === 0 ? /*#__PURE__*/React.createElement("div", {
       style: {
         textAlign: "center",
         color: "#aaa",
@@ -11306,7 +11327,7 @@ function FillStatusPanel({
           }
         }, r.emp.name), right);
       }));
-    }), renderChanges_(dateStr, day), renderOps_(dateStr, day), renderMemo_(dateStr, day), day.recs.length > 0 && day.undecided.length > 0 && /*#__PURE__*/React.createElement("div", {
+    }), renderChanges_(dateStr, day), renderOps_(dateStr, day), renderMemo_(dateStr, day), day.count > 0 && day.undecided.length > 0 && /*#__PURE__*/React.createElement("div", {
       style: {
         marginTop: "12px",
         fontSize: "13px",
@@ -11330,7 +11351,7 @@ function FillStatusPanel({
         fontWeight: 800,
         color: "#085041"
       }
-    }, "✅ 충당 확인 · ", fillDays[dateStr].savedBy), /*#__PURE__*/React.createElement("span", {
+    }, "✅ 충당 확인"), /*#__PURE__*/React.createElement("span", {
       style: {
         fontSize: "12px",
         color: "#0F6E56"
@@ -11343,7 +11364,8 @@ function FillStatusPanel({
         marginTop: "8px",
         padding: "8px 12px",
         background: "#f4f5f7",
-        borderRadius: "10px"
+        borderRadius: "10px",
+        display: "none" // 이름 없이 "충당 확인"만 - 확인자 선택칸은 숨겨요
       }
     }, /*#__PURE__*/React.createElement("span", {
       style: {
@@ -11522,13 +11544,13 @@ function FillStatusPanel({
       const pair = [ops[i * 2], ops[i * 2 + 1]];
       opsHtml += "<tr>" + pair.map((o, k) => o ? `${td(o.name, "", k ? 2 : 0)}${td(o.type + (o.memo ? ` (${o.memo})` : ""), "", 2)}` : k ? `<td colspan="2"></td><td colspan="2"></td>` : `<td></td><td colspan="2"></td>`).join("") + "</tr>";
     }
-    const sb = info && info.savedBy ? `<b>${esc(typeof ghostShow_ === "function" ? ghostShow_(info.savedBy) : info.savedBy)}</b><div class="sm">${info.savedAt ? esc(fmtStamp_(info.savedAt)) : ""}</div>` : `<span class="g">미확인</span>`;
+    const sb = info && info.savedBy ? `<b>✔ 확인</b><div class="sm">${info.savedAt ? esc(fmtStamp_(info.savedAt)) : ""}</div>` : `<span class="g">미확인</span>`;
     const html = `<div class="doc">
 <div class="ttl">교번운용 현황</div>
 <div class="hd"><span>${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 <span class="wd">${esc(wd)}</span></span><span>${esc(branch)}승무팀 운용</span></div>
 <table class="t">${COLG}<tr><th class="side" rowspan="${yugoLines + 2}">유<br>고<br>내<br>역</th><th rowspan="2">성 명</th><th rowspan="2">휴가명</th><th rowspan="2" class="w0">DIA</th><th colspan="2">충당 1</th><th colspan="2">충당 2</th></tr>
 <tr><th>성 명</th><th class="w0">DIA</th><th>성 명</th><th class="w0">DIA</th></tr>${yugoHtml}</table>
-<table class="t">${COLG}<tr><th class="side" rowspan="${opsLines + 1}" style="line-height:1.2">운용<br>유고</th><th>성 명</th><th colspan="2">휴가명</th><th colspan="2">성 명</th><th colspan="2">휴가명</th></tr>${opsHtml}</table>
+<table class="t">${COLG}<tr><th class="side" rowspan="${opsLines + 1}" style="line-height:1.2">내근<br>유고</th><th>성 명</th><th colspan="2">휴가명</th><th colspan="2">성 명</th><th colspan="2">휴가명</th></tr>${opsHtml}</table>
 <table class="t">${COLG}<tr><th class="side" rowspan="${Math.max(1, standby.length) + 1}">대<br><br>기</th><th>구 분</th><th colspan="2">성 명</th><th colspan="2">충당 DIA</th><th colspan="2">비 고</th></tr>${sbHtml}</table>
 <table class="t">${COLG}${sHtml}</table>
 ${hyuHtml}${chHtml}
@@ -11908,7 +11930,7 @@ ${hyuHtml}${chHtml}
         fontWeight: 800,
         textAlign: "center"
       }
-    }, "충당 확인: ", savedInfo.savedBy, savedInfo.savedAt ? ` (${fmtStamp_(savedInfo.savedAt)})` : "")));
+    }, "✅ 충당 확인", savedInfo.savedAt ? ` (${fmtStamp_(savedInfo.savedAt)})` : "")));
     return ReactDOM.createPortal(node, document.body);
   };
   const navBtn = (label, delta) => /*#__PURE__*/React.createElement("button", {
@@ -12068,7 +12090,7 @@ ${hyuHtml}${chHtml}
     });
     const key = `${viewYear}-${pad2(viewMonth + 1)}-${pad2(d)}`;
     const day = buildDay(key, false);
-    const n = day.recs.length;
+    const n = day.count;
     return /*#__PURE__*/React.createElement("div", {
       key: i,
       style: cal.dayCell(key === todayKey),
@@ -12388,7 +12410,7 @@ function HyuchungdangAdminPanel({
     if (!confirm(`${r.name}님으로 지정한 ${r.date} 휴충당을 완전히 삭제할까요?`)) return;
     window.HyuchungdangAPI.remove(r.id).then(() => {
       setAllRequests(prev => prev.filter(x => x.id !== r.id));
-      }).catch(err => alert("삭제 실패: " + (err && err.message ? err.message : err)));
+    }).catch(err => alert("삭제 실패: " + (err && err.message ? err.message : err)));
   };
   const openAssignForm = () => {
     setAssignTargetId("");
