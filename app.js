@@ -4103,6 +4103,7 @@ function MainScreen({
   };
   const handleCancel = record => {
     if (!confirm(`${record.name}님의 ${record.vacationType} 기록을 취소할까요?`)) return;
+    if (record && record.hyuLinkId) window.HyuchungdangAPI.remove(record.hyuLinkId).catch(() => {}); // 🔗 연결된 휴충당도 같이 지워요
     VacFacade.cancel(record.branch, record.date, record.id).then(() => {
       // 모달 내 목록에 즉시 "취소됨" 표시 (순번 재정렬 전, 빠른 화면 반응용)
       setMonthMap(prev => {
@@ -4211,6 +4212,7 @@ function MainScreen({
   };
   const handleAdminDelete = record => {
     if (!confirm(`[관리자] ${record.name}님의 ${record.vacationType} 기록을 완전히 삭제할까요?\n되돌릴 수 없어요.`)) return;
+    if (record && record.hyuLinkId) window.HyuchungdangAPI.remove(record.hyuLinkId).catch(() => {}); // 🔗 연결된 휴충당도 같이 지워요
     VacFacade.remove(record.branch, record.date, record.id).then(() => {
       setMonthMap(prev => {
         const next = {
@@ -4651,8 +4653,9 @@ function MainScreen({
       alert("기타 사유를 입력해주세요");
       return;
     }
-    // 대상자 미정 = 보장인원 제외 "충당근무" (시운전·임시열차 등)
-    const finalVacationType = managerFormUnassigned ? "충당근무" : managerFormType === "기타" ? `기타: ${managerFormOtherReason.trim()}` : managerFormType;
+    // 대상자 미정은 보통 "기타" - 사유를 비워두면 고른 근무 이름(임시1·시운전 등)이 사유가 돼요
+    const otherReason_ = managerFormOtherReason.trim() || (managerFormUnassigned && managerFormDia.trim() ? managerFormDia.trim() : "");
+    const finalVacationType = managerFormType === "기타" ? otherReason_ ? `기타: ${otherReason_}` : "기타" : managerFormType;
 
     // ★ 대상자 미정이면 이름과 DIA 모두 미지정
     const finalName = managerFormUnassigned ? "미지정" : target.name;
@@ -4965,14 +4968,11 @@ function MainScreen({
   const startAssigning = record => {
     setAssigningRecordId(record.id);
     setAssignPersonId("");
-    // 미지정으로 등록할 때 DIA(임시열차·시운전 등)를 골라뒀으면 그대로 이어받아요
-    setAssignDia(record.dia && record.dia !== "미지정" ? record.dia : "");
+    setAssignDia("");
   };
   const handleAssignPersonSelect = (record, personId) => {
     setAssignPersonId(personId);
     // 사람을 고르면, 그 사람의 그날 원래 교번을 DIA 기본값으로 자동으로 채워줘요 (원하면 아래에서 바꿀 수 있어요)
-    // 단, 미리 골라둔 DIA(임시열차·시운전 등)가 있으면 그걸 그대로 둬요
-    if (record.dia && record.dia !== "미지정") return;
     const autoDia = personId ? codeForEmployeeOnDate(personId, record.date) : "";
     setAssignDia(autoDia || "");
   };
@@ -4986,7 +4986,12 @@ function MainScreen({
       alert("DIA를 선택해주세요");
       return;
     }
-    if (!confirm(`${target.name}님 / ${assignDia}(으)로 배정할까요?`)) return;
+    // 🔗 쉬는 날(휴N)인 사람에게 배정하면 = 휴충당 - 휴충당 현황에 "확정"으로 자동 등록하고, 충당 현황 휴충당 줄에도 들어가요
+    const linkDuty = record.dia && record.dia !== "미지정" ? record.dia : String(record.vacationType || "").startsWith("기타: ") ? String(record.vacationType).slice(4).trim() : "";
+    const isRestAssign = /^휴/.test(assignDia.trim());
+    const hyuId = isRestAssign ? `${target.id}_${record.date}` : null;
+    if (!confirm(`${target.name}님 / ${assignDia}(으)로 배정할까요?${isRestAssign ? `\n\n쉬는 날이라 휴충당(${linkDuty || "근무 미정"})으로도 자동 등록돼요.` : ""}`)) return;
+    if (record && record.hyuLinkId) window.HyuchungdangAPI.remove(record.hyuLinkId).catch(() => {}); // 🔗 연결된 휴충당도 같이 지워요
     VacFacade.remove(record.branch, record.date, record.id).then(() => {
       const newRecord = {
         name: target.name,
@@ -4996,14 +5001,39 @@ function MainScreen({
         dia: assignDia.trim(),
         date: record.date,
         recordedBy: currentUser.name,
+        ...(isRestAssign ? {
+          hyuLinkId: hyuId,
+          hyuDuty: linkDuty,
+          confirmedBy: currentUser.name
+        } : {}),
         ...(record.note ? {
           note: record.note
         } : {})
       };
-      return VacFacade.add(currentUser.branch, record.date, newRecord).then(id => ({
-        id,
-        ...newRecord
-      }));
+      return VacFacade.add(currentUser.branch, record.date, newRecord).then(id => {
+        if (!isRestAssign) return {
+          id,
+          ...newRecord
+        };
+        return window.HyuchungdangAPI.request(hyuId, {
+          employeeId: target.id,
+          name: target.name,
+          branch: currentUser.branch,
+          date: record.date,
+          originalDia: assignDia.trim(),
+          assignedByAdmin: true,
+          linkedVacationId: id,
+          ...(linkDuty ? {
+            substituteDia: linkDuty
+          } : {})
+        }).then(() => linkDuty ? window.HyuchungdangAPI.update(hyuId, {
+          confirmedBy: newRecord.confirmedBy,
+          notified: false
+        }) : null).catch(err => alert("휴충당 자동 등록 실패 - 휴충당 관리에서 직접 넣어주세요: " + (err && err.message ? err.message : err))).then(() => ({
+          id,
+          ...newRecord
+        }));
+      });
     }).then(savedRecord => {
       setAssigningRecordId(null);
       setAssignPersonId("");
@@ -5242,7 +5272,7 @@ function MainScreen({
           color: v.unassigned ? "#e08a20" : undefined,
           fontWeight: v.unassigned ? 700 : undefined
         }
-      }, v.unassigned ? "🔔" : TYPE_ICON[v.vacationType] || "📌", " ", v.name)), /*#__PURE__*/React.createElement("td", {
+      }, v.unassigned ? "🔔" : TYPE_ICON[v.vacationType] || "📌", " ", v.unassigned && v.dia && v.dia !== "미지정" ? v.dia : v.name)), /*#__PURE__*/React.createElement("td", {
         style: {
           ...tbl.td,
           textAlign: "left",
@@ -5639,7 +5669,10 @@ function MainScreen({
       checked: managerFormUnassigned,
       onChange: e => {
         setManagerFormUnassigned(e.target.checked);
-        if (e.target.checked) setManagerTargetId("");
+        if (e.target.checked) {
+          setManagerTargetId("");
+          setManagerFormType("기타"); // 미지정 근무(시운전·임시열차 등)는 보통 기타 - 다른 종류로 바꿔도 돼요
+        }
       }
     }), "대상자 미정으로 먼저 등록 (시운전 등 - 나중에 사람 배정)"), managerFormUnassigned && /*#__PURE__*/React.createElement("div", {
       style: {
@@ -5647,7 +5680,7 @@ function MainScreen({
         color: "#7a6fb0",
         marginTop: "-4px"
       }
-    }, "보장인원 제외 충당근무예요 · 아래 근무에서 🚆 임시·특수로 임시열차·시운전·직접 입력을 고르거나, 미지정으로 두고 나중에 정해요")), !managerFormUnassigned && /*#__PURE__*/React.createElement("div", {
+    }, "휴가명은 기본 \"기타\"예요 · 아래 근무에서 🚆 임시·특수로 임시열차·시운전·직접 입력을 고르거나, 미지정으로 두고 나중에 정해요 (기타 사유를 비우면 근무 이름이 사유가 돼요)")), !managerFormUnassigned && /*#__PURE__*/React.createElement("div", {
       style: modal.formRow
     }, /*#__PURE__*/React.createElement("label", {
       style: modal.label
@@ -5666,7 +5699,7 @@ function MainScreen({
     }, "이름 선택"), [...branchAllEmployees].sort((a, b) => a.name.localeCompare(b.name, "ko")).map(emp => /*#__PURE__*/React.createElement("option", {
       key: emp.id,
       value: emp.id
-    }, emp.name)))), !managerFormUnassigned && /*#__PURE__*/React.createElement("div", {
+    }, emp.name)))), /*#__PURE__*/React.createElement("div", {
       style: modal.formRow
     }, /*#__PURE__*/React.createElement("label", {
       style: modal.label
@@ -5684,7 +5717,7 @@ function MainScreen({
     }, CAPACITY_TYPES.map(t => /*#__PURE__*/React.createElement("option", {
       key: t,
       value: t
-    }, t))))), !managerFormUnassigned && managerFormType === "기타" && /*#__PURE__*/React.createElement("div", {
+    }, t))))), managerFormType === "기타" && /*#__PURE__*/React.createElement("div", {
       style: modal.formRow
     }, /*#__PURE__*/React.createElement("label", {
       style: modal.label
@@ -5692,7 +5725,7 @@ function MainScreen({
       style: modal.input,
       value: managerFormOtherReason,
       onChange: e => setManagerFormOtherReason(e.target.value),
-      placeholder: "예: 예비군훈련, 법원 출석 등"
+      placeholder: managerFormUnassigned ? "비워두면 근무 이름(임시1·시운전 등)이 사유가 돼요" : "예: 예비군훈련, 법원 출석 등"
     })), /*#__PURE__*/React.createElement("div", {
       style: modal.formRow
     }, /*#__PURE__*/React.createElement("label", {
@@ -6052,7 +6085,7 @@ function MainScreen({
           fontSize: "13px",
           color: v.unassigned ? "#e08a20" : undefined
         }
-      }, v.unassigned ? "🔔" : TYPE_ICON[v.vacationType] || "📌", " ", v.name), v.unassigned && isMidManager && (assigningRecordId === v.id ? /*#__PURE__*/React.createElement("div", {
+      }, v.unassigned ? "🔔" : TYPE_ICON[v.vacationType] || "📌", " ", v.unassigned && v.dia && v.dia !== "미지정" ? v.dia : v.name), v.unassigned && isMidManager && (assigningRecordId === v.id ? /*#__PURE__*/React.createElement("div", {
         style: {
           marginTop: "4px",
           padding: "8px",
@@ -6134,8 +6167,15 @@ function MainScreen({
           label: "✏️ 근무: 미지정"
         }],
         onChange: code => {
+          // 휴가명이 "기타"(사유 없음)거나 사유가 예전 근무 이름이면, 사유도 새 근무 이름으로 같이 바꿔요
+          const oldDia = v.dia && v.dia !== "미지정" ? v.dia : "";
+          const t = String(v.vacationType || "");
+          const syncType = t === "기타" || oldDia && t === `기타: ${oldDia}`;
           VacFacade.update(v.branch, v.date, v.id, {
-            dia: code || "미지정"
+            dia: code || "미지정",
+            ...(syncType ? {
+              vacationType: code ? `기타: ${code}` : "기타"
+            } : {})
           }).then(() => refreshDays([v.date])).catch(err => alert("근무 저장 실패: " + (err && err.message ? err.message : err)));
         },
         style: {
@@ -7876,6 +7916,7 @@ function MyVacationsPanel({
       return;
     }
     if (!confirm(`${record.date} ${record.vacationType} 기록을 취소할까요?`)) return;
+    if (record && record.hyuLinkId) window.HyuchungdangAPI.remove(record.hyuLinkId).catch(() => {}); // 🔗 연결된 휴충당도 같이 지워요
     VacFacade.cancel(record.branch, record.date, record.id).then(() => {
       setList(prev => prev.map(v => v.id === record.id ? {
         ...v,
@@ -8797,7 +8838,7 @@ function implicitLotteryPairs_(event, entries) {
     });
     used.add(en.id);
     used.add(partner.id);
-  });
+    });
   return pairs;
 }
 /* ------------------------------------------------------------------ */
@@ -10151,6 +10192,7 @@ function FillStatusPanel({
         type: r.vacationType,
         noNeed: noNeed(dia) || !!r.unassigned, // 대상자 미정(시운전 등 미리 등록)은 아직 메울 자리가 아니에요
         unassigned: !!r.unassigned,
+        hyuDuty: r.hyuLinkId ? r.hyuDuty || "근무 미정" : "",
         rest: isRestDia(dia),
         confirmed: !!r.confirmedBy
       };
@@ -10564,7 +10606,7 @@ function FillStatusPanel({
         fontSize: "12px",
         color: "#a87a3a"
       }
-    }, ` (${list.length}명)`)), !form && /*#__PURE__*/React.createElement("button", {
+      }, ` (${list.length}명)`)), !form && /*#__PURE__*/React.createElement("button", {
       type: "button",
       onClick: () => setOpsForm({
         date: dateStr,
@@ -11114,6 +11156,7 @@ function FillStatusPanel({
         let extra = null;
         // 비번을 전날 야간 충당자가 이어서 하면 누가 하는지 적어요 (대4~·휴·일반 교번 모두)
         if (fr && fr.nightCarry) extra = `${fr.label} ${fr.emp.name} (전일 ${fr.carryFrom} 충당)`;
+        if (n.hyuDuty) extra = `휴충당 → 🚆 ${n.hyuDuty}`; // 🔗 쉬는 날 배정 = 휴충당으로 확정
         if (vac) {
           usedVacancy.add(vac);
           // 그 사람 원래 교번(예: 15d)이 비면, 그걸 채워야 ✓
