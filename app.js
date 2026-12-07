@@ -1768,7 +1768,7 @@ function App() {
     }, "교번 선택"), branchCodes.map(c => /*#__PURE__*/React.createElement("option", {
       key: c,
       value: c
-    }, c)))), /*#__PURE__*/React.createElement("button", {
+      }, c)))), /*#__PURE__*/React.createElement("button", {
       style: styles.primaryButton,
       onClick: handleConfirmNameCode
     }, "확인")), /*#__PURE__*/React.createElement("button", {
@@ -5308,7 +5308,7 @@ function MainScreen({
     style: cal.header
   }, /*#__PURE__*/React.createElement("div", {
     style: cal.headerTop
-  }, /*#__PURE__*/React.createElement("div", {
+    }, /*#__PURE__*/React.createElement("div", {
     style: {
       display: "flex",
       alignItems: "center"
@@ -7078,7 +7078,7 @@ function MainScreen({
       fontWeight: 700,
       marginBottom: "12px",
       textAlign: "center"
-    }
+      }
   }, "⏰ 5일 이내 확인 대기중인 신청 (", branchUpcomingUnconfirmed.length, "건)"), /*#__PURE__*/React.createElement("div", {
     style: {
       maxHeight: "50vh",
@@ -10363,9 +10363,7 @@ function FillStatusPanel({
       changes,
       opsLeaves,
       memo,
-      // 그날 처리할 건수 = 휴가자 + 🚆 임시·특수 근무 (휴가자가 없어도 임시열차만 있으면 보여야 해요)
-      count: needs.filter(n => !n.vacancy).length,
-      done: needs.filter(n => !n.vacancy).length > 0 && missing.length === 0 && unconfirmed.length === 0 && undecided.length === 0
+      done: recs.length > 0 && missing.length === 0 && unconfirmed.length === 0 && undecided.length === 0
     };
   };
   const isDirty = dateStr => !!(drafts[dateStr] && Object.keys(drafts[dateStr]).length);
@@ -10624,7 +10622,7 @@ function FillStatusPanel({
         fontWeight: 400,
         fontSize: "12px",
         color: "#a87a3a"
-        }
+      }
     }, ` (${list.length}명)`)), !form && /*#__PURE__*/React.createElement("button", {
       type: "button",
       onClick: () => setOpsForm({
@@ -11094,7 +11092,7 @@ function FillStatusPanel({
         color: "#aaa",
         marginLeft: "6px"
       }
-    }, dateStr < selectedDate ? "전날" : "다음날")), day.count > 0 && /*#__PURE__*/React.createElement("span", {
+    }, dateStr < selectedDate ? "전날" : "다음날")), day.recs.length > 0 && /*#__PURE__*/React.createElement("span", {
       style: {
         fontSize: "12px",
         fontWeight: 800,
@@ -11103,7 +11101,7 @@ function FillStatusPanel({
         padding: "2px 10px",
         background: day.done ? "#1caa5c" : "#e08a20"
       }
-    }, day.done ? `확정 ${day.count}` : day.doneCount > 0 ? `신청 ${day.count} · 확정 ${day.doneCount}` : `신청 ${day.count}`)), day.count === 0 ? /*#__PURE__*/React.createElement("div", {
+    }, day.done ? `확정 ${day.recs.length}` : day.doneCount > 0 ? `신청 ${day.recs.length} · 확정 ${day.doneCount}` : `신청 ${day.recs.length}`)), day.recs.length === 0 ? /*#__PURE__*/React.createElement("div", {
       style: {
         textAlign: "center",
         color: "#aaa",
@@ -11308,7 +11306,7 @@ function FillStatusPanel({
           }
         }, r.emp.name), right);
       }));
-    }), renderChanges_(dateStr, day), renderOps_(dateStr, day), renderMemo_(dateStr, day), day.count > 0 && day.undecided.length > 0 && /*#__PURE__*/React.createElement("div", {
+    }), renderChanges_(dateStr, day), renderOps_(dateStr, day), renderMemo_(dateStr, day), day.recs.length > 0 && day.undecided.length > 0 && /*#__PURE__*/React.createElement("div", {
       style: {
         marginTop: "12px",
         fontSize: "13px",
@@ -12070,7 +12068,7 @@ ${hyuHtml}${chHtml}
     });
     const key = `${viewYear}-${pad2(viewMonth + 1)}-${pad2(d)}`;
     const day = buildDay(key, false);
-    const n = day.count;
+    const n = day.recs.length;
     return /*#__PURE__*/React.createElement("div", {
       key: i,
       style: cal.dayCell(key === todayKey),
@@ -12390,7 +12388,7 @@ function HyuchungdangAdminPanel({
     if (!confirm(`${r.name}님으로 지정한 ${r.date} 휴충당을 완전히 삭제할까요?`)) return;
     window.HyuchungdangAPI.remove(r.id).then(() => {
       setAllRequests(prev => prev.filter(x => x.id !== r.id));
-    }).catch(err => alert("삭제 실패: " + (err && err.message ? err.message : err)));
+      }).catch(err => alert("삭제 실패: " + (err && err.message ? err.message : err)));
   };
   const openAssignForm = () => {
     setAssignTargetId("");
