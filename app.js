@@ -11555,7 +11555,6 @@ function FillStatusPanel({
 <table class="t">${COLG}${sHtml}</table>
 ${hyuHtml}${chHtml}
 <table class="t">${COLG}<tr><th class="side" style="height:${(memoLines * rowMm).toFixed(1)}mm;line-height:1.6">비<br>고</th><td colspan="7" class="l memo">${esc(memoText).replace(/\n/g, "<br>")}</td></tr></table>
-<div class="cf"><table class="t" style="width:auto"><tr><th style="padding:1mm 5mm">충당 확인</th></tr><tr><td style="padding:2mm 6mm;height:auto">${sb}</td></tr></table></div>
 <div class="pt">출력 ${esc(fmtStamp_(new Date().toISOString()))}</div>
 </div>`;
     const css = `@page{size:A4 portrait;margin:10mm}
@@ -12410,7 +12409,7 @@ function HyuchungdangAdminPanel({
     if (!confirm(`${r.name}님으로 지정한 ${r.date} 휴충당을 완전히 삭제할까요?`)) return;
     window.HyuchungdangAPI.remove(r.id).then(() => {
       setAllRequests(prev => prev.filter(x => x.id !== r.id));
-    }).catch(err => alert("삭제 실패: " + (err && err.message ? err.message : err)));
+      }).catch(err => alert("삭제 실패: " + (err && err.message ? err.message : err)));
   };
   const openAssignForm = () => {
     setAssignTargetId("");
