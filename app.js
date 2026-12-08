@@ -2545,7 +2545,17 @@ function yugoOrder_(needs) {
     i
   })).sort((a, b) => (a.n.special ? 1 : 0) - (b.n.special ? 1 : 0) || (a.n.ord != null ? a.n.ord : 1e6) - (b.n.ord != null ? b.n.ord : 1e6) || a.i - b.i).map(x => x.n);
 }
-const HYU_HL_BG_ = "rgba(226, 75, 74, 0.11)"; // 휴충당 줄 하이라이트 (연하고 투명한 붉은색)
+const HYU_HL_BG_ = "#f9dcdc"; // 휴충당 표시 - 줄 전체가 아니라 글자에만 형광펜처럼 (문서의 요일 표시와 같은 방식)
+const HYU_MK_ = {
+  background: HYU_HL_BG_,
+  padding: "0 4px",
+  borderRadius: "3px",
+  WebkitBoxDecorationBreak: "clone",
+  boxDecorationBreak: "clone"
+};
+const hyuMark_ = (on, child) => on && child != null && child !== "" ? /*#__PURE__*/React.createElement("span", {
+  style: HYU_MK_
+}, child) : child;
 
 // 휴충당 신청 목록 정렬 우선순위 - 팀 규정상 정해진 순서예요 (교번 번호 크기순이 아니에요)
 const HYUCHUNGDANG_DIA_PRIORITY = ["휴5", "휴6", "휴10", "휴11", "휴13", "휴14", "휴1", "휴2", "휴3", "휴4", "휴7", "휴8", "휴9", "휴12", "휴15"];
@@ -11373,10 +11383,7 @@ function FillStatusPanel({
             display: "flex",
             alignItems: "center",
             gap: "8px",
-            padding: hl ? "4px 6px" : "4px 0",
-            margin: hl ? "1px -6px" : 0,
-            borderRadius: hl ? "6px" : 0,
-            background: hl ? HYU_HL_BG_ : "transparent",
+            padding: "4px 0",
             fontSize: "14px",
             color
           }
@@ -11387,17 +11394,17 @@ function FillStatusPanel({
             color: state === "wait" ? "#b26a00" : state === "gray" ? "#888" : state === "ok" ? "#185FA5" : "#c62828",
             whiteSpace: "nowrap"
           }
-        }, dia || "-"), /*#__PURE__*/React.createElement("span", {
+        }, hyuMark_(hl, dia || "-")), /*#__PURE__*/React.createElement("span", {
           style: {
             flex: 1,
             minWidth: 0
           }
-        }, text, extra && /*#__PURE__*/React.createElement("span", {
+        }, hyuMark_(hl, text), extra && /*#__PURE__*/React.createElement("span", {
           style: {
             fontWeight: 700,
             color: state === "ok" ? "#185FA5" : "#c62828"
           }
-        }, " - ", extra)), /*#__PURE__*/React.createElement("span", {
+        }, " - ", hyuMark_(hl, extra))), /*#__PURE__*/React.createElement("span", {
           style: {
             fontSize: "12px",
             fontWeight: 800,
@@ -11503,7 +11510,7 @@ function FillStatusPanel({
               color: r.fill === "又" || !r.fill || r.fill === "대기휴무" ? "#888" : isSpecialFillCode_(branch, r.fill) ? "#3C3489" : r.group === "휴충당" ? "#0F6E56" : "#185FA5",
               textAlign: "right"
             }
-          }, txt);
+          }, hyuMark_(r.group === "휴충당" && txt !== "-", txt));
         } else {
           // "대기" = 아직 안 정함(미정), "대기확정" = 이날 실제로 대기 근무 (교번앱은 그대로, 알림은 가요)
           // 📌 이 날 등록된 근무(시운전·임시열차 등) - 누가 이미 맡았으면 이름을 같이 보여줘요
@@ -11551,9 +11558,7 @@ function FillStatusPanel({
             alignItems: "center",
             flexWrap: "wrap",
             gap: "8px",
-            padding: r.group === "휴충당" ? "8px 6px" : "8px 0",
-            margin: r.group === "휴충당" ? "0 -6px" : 0,
-            background: r.group === "휴충당" ? HYU_HL_BG_ : "transparent",
+            padding: "8px 0",
             borderTop: "1px solid #eee"
           }
         }, /*#__PURE__*/React.createElement("span", {
@@ -11566,7 +11571,7 @@ function FillStatusPanel({
             fontWeight: 700,
             color: "#1b3a5c"
           }
-        }, r.emp.name), right);
+        }, hyuMark_(r.group === "휴충당", r.emp.name)), right);
       }));
     }), renderChanges_(dateStr, day), renderOps_(dateStr, day), renderMemo_(dateStr, day), day.count > 0 && day.undecided.length > 0 && /*#__PURE__*/React.createElement("div", {
       style: {
@@ -11765,7 +11770,12 @@ function FillStatusPanel({
     // 모든 칸이 같은 세로줄에 맞도록 8칸 틀을 같이 써요 (구분 / 성명 / 휴가명 / DIA / 충당1 성명 / DIA / 충당2 성명 / DIA)
     const COLG = '<colgroup><col style="width:9mm"><col style="width:25mm"><col style="width:37mm"><col style="width:18mm"><col style="width:30mm"><col style="width:18mm"><col style="width:35mm"><col style="width:18mm"></colgroup>';
     const td = (v, cls, span) => `<td${cls ? ` class="${cls}"` : ""}${span ? ` colspan="${span}"` : ""}>${esc(v)}</td>`;
-    let yugoHtml = yugo.map(y => `<tr${y.hl ? ' class="hl"' : ""}>${td(y.name)}${td(y.type)}${td(y.dia)}${td(y.c1n)}${td(y.c1d)}${td(y.c2n)}${td(y.c2d)}</tr>`).join("");
+    // 휴충당 표시 - 칸 전체가 아니라 글자에만 형광펜처럼 (요일 표시와 같은 방식)
+    const tdm = (v, cls, span) => `<td${cls ? ` class="${cls}"` : ""}${span ? ` colspan="${span}"` : ""}>${v == null || v === "" ? "" : `<span class="mk">${esc(v)}</span>`}</td>`;
+    let yugoHtml = yugo.map(y => {
+      const T = y.hl ? tdm : td;
+      return `<tr>${T(y.name)}${T(y.type)}${T(y.dia)}${T(y.c1n)}${T(y.c1d)}${T(y.c2n)}${T(y.c2d)}</tr>`;
+    }).join("");
     for (let i = yugo.length; i < yugoLines; i++) yugoHtml += "<tr>" + "<td></td>".repeat(7) + "</tr>";
     const sbHtml = standby.map(r => {
       const [f, note] = standbyText(r);
@@ -11779,7 +11789,7 @@ function FillStatusPanel({
     }
     const hyuHtml = hyuRows.length ? `<table class="t">${COLG}<tr><th class="side" rowspan="${hyuRows.length + 1}">휴<br>충<br>당</th><th>교 번</th><th colspan="2">성 명</th><th colspan="2">충당 DIA</th><th colspan="2">비 고</th></tr>` + hyuRows.map(r => {
       const n = (day.needs || []).find(x => x.dia && x.dia === r.fill);
-      return `<tr class="hl">${td(r.label)}${td(r.emp.name, "", 2)}${td(fillText(r.fill || ""), "b", 2)}${td(n ? `${n.name} ${n.vacancy ? "" : n.type + " "}자리`.replace(/\s+자리$/, " 자리") : "", "g", 2)}</tr>`;
+      return `<tr>${tdm(r.label)}${tdm(r.emp.name, "", 2)}${tdm(fillText(r.fill || ""), "b", 2)}${tdm(n ? `${n.name} ${n.vacancy ? "" : n.type + " "}자리`.replace(/\s+자리$/, " 자리") : "", "g", 2)}</tr>`;
     }).join("") + "</table>" : "";
     const chHtml = changes.length ? `<table class="t">${COLG}<tr><th class="side" rowspan="${changes.length + 1}">교<br>번<br>변<br>경</th><th colspan="4">변경 내용</th><th colspan="3">바뀐 뒤</th></tr>` + changes.map(c => {
       const what = c.type === "swap" && c.b ? `${c.a.code} ${c.a.name} ⇄ ${c.b.code} ${c.b.name}` : `${c.a.name} ${c.a.code} → ${c.to}`;
@@ -11816,7 +11826,7 @@ ${scope} .w0{width:14mm}${scope} .w1{width:20mm}
 ${scope} .b{font-weight:800}${scope} .g{color:#666}${scope} .l{text-align:left}
 ${scope} .t td.memo{text-align:left;white-space:normal;vertical-align:top;line-height:1.5;padding:1.5mm 2mm;height:auto}
 ${scope} .sm{font-size:9px;color:#444}
-${scope} .t tr.hl td{background:rgba(226,75,74,0.13)}
+${scope} .mk{background:#f9dcdc;padding:0 4px}
 ${scope} .cf{display:flex;justify-content:flex-end;margin-top:3mm}
 ${scope} .pt{text-align:right;font-size:9px;color:#777;margin-top:1.5mm}`;
     return {
