@@ -12912,7 +12912,8 @@ function HyuchungdangAdminPanel({
   const monthMap = {};
   activeRequests.forEach(r => {
     if (!monthMap[r.date]) monthMap[r.date] = [];
-    monthMa  });
+    monthMap[r.date].push(r);
+  });
 
   // 특정 직원의 특정 날짜 실제 교번 계산 (운용이 직접 지정할 때, 원래 교번을 자동으로 채워주기 위함)
   const codeForEmployeeOnDate = (empId, dateStr) => {
@@ -14755,4 +14756,3 @@ ReactDOM.createRoot(document.getElementById("root")).render(/*#__PURE__*/React.c
   onClose: () => window.location.reload(),
   closeLabel: "새로고침"
 }, /*#__PURE__*/React.createElement(App, null)));
-p[r.date].push(r);
