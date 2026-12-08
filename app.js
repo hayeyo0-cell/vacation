@@ -11846,9 +11846,11 @@ function FillStatusPanel({
     const wd = WEEKDAYS[d.getDay()] + "요일" + (dt === "휴일" && d.getDay() !== 0 ? " (공휴일)" : "");
     // 모든 칸이 같은 세로줄에 맞도록 8칸 틀을 같이 써요 (구분 / 성명 / 휴가명 / DIA / 충당1 성명 / DIA / 충당2 성명 / DIA)
     const COLG = '<colgroup><col style="width:9mm"><col style="width:25mm"><col style="width:37mm"><col style="width:18mm"><col style="width:30mm"><col style="width:18mm"><col style="width:35mm"><col style="width:18mm"></colgroup>';
-    const td = (v, cls, span) => `<td${cls ? ` class="${cls}"` : ""}${span ? ` colspan="${span}"` : ""}>${esc(v)}</td>`;
+    // 문서에서는 교번 뒤 "d"를 빼요 (21d → 21, 21~·대6·휴3 등은 그대로)
+    const noD = v => String(v == null ? "" : v).replace(/(\d)d(?![A-Za-z])/g, "$1");
+    const td = (v, cls, span) => `<td${cls ? ` class="${cls}"` : ""}${span ? ` colspan="${span}"` : ""}>${esc(noD(v))}</td>`;
     // 휴충당 표시 - 칸 전체가 아니라 글자에만 형광펜처럼 (요일 표시와 같은 방식)
-    const tdm = (v, cls, span) => `<td${cls ? ` class="${cls}"` : ""}${span ? ` colspan="${span}"` : ""}>${v == null || v === "" ? "" : `<span class="mk">${esc(v)}</span>`}</td>`;
+    const tdm = (v, cls, span) => `<td${cls ? ` class="${cls}"` : ""}${span ? ` colspan="${span}"` : ""}>${v == null || v === "" ? "" : `<span class="mk">${esc(noD(v))}</span>`}</td>`;
     let yugoHtml = yugo.map(y => {
       const T = y.hl ? tdm : td;
       return `<tr>${T(y.name)}${T(y.type)}${T(y.dia)}${T(y.c1n)}${T(y.c1d)}${T(y.c2n)}${T(y.c2d)}</tr>`;
@@ -11871,7 +11873,7 @@ function FillStatusPanel({
     const chHtml = changes.length ? `<table class="t">${COLG}<tr><th class="side" rowspan="${changes.length + 1}">교<br>번<br>변<br>경</th><th colspan="4">변경 내용</th><th colspan="3">바뀐 뒤</th></tr>` + changes.map(c => {
       const what = c.type === "swap" && c.b ? `${c.a.code} ${c.a.name} ⇄ ${c.b.code} ${c.b.name}` : `${c.a.name} ${c.a.code} → ${c.to}`;
       const after = changeResultLines_(c).map(([code, name]) => `${name} ${code}`).join(" · ");
-      return `<tr><td class="l" colspan="4">${esc(what)}</td>${td(after, "", 3)}</tr>`;
+      return `<tr><td class="l" colspan="4">${esc(noD(what))}</td>${td(after, "", 3)}</tr>`;
     }).join("") + "</table>" : "";
     let opsHtml = "";
     for (let i = 0; i < opsLines; i++) {
