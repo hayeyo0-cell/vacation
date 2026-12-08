@@ -11837,7 +11837,11 @@ function FillStatusPanel({
         c2d: "",
         hl: false
       };
-      if (n.noNeed) return out;
+      // 대기(대N)·S교번 휴가처럼 메울 근무가 없는 줄은 충당2에 "又" (쉬는 날 휴N은 빈칸)
+      if (n.noNeed) {
+        if (!n.rest) out.c2n = "又";
+        return out;
+      }
       const r = coverOf(n.dia);
       if (!r) return out;
       if (r.group === "휴충당") out.hl = true;
