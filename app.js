@@ -10741,6 +10741,10 @@ function FillStatusPanel({
         } : {}),
         ...(r.note ? {
           note: r.note
+        } : {}),
+        // 🌙 전날 야간을 이어서 하는 줄이면 어제 교번을 적어둬요 (교번앱에 "🌙21d 연속"으로 보여요)
+        ...(r.nightCarry && r.carryFrom ? {
+          carry: r.carryFrom
         } : {})
       };
     });
