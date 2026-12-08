@@ -545,7 +545,15 @@ async function migrateDueRosterChanges_(branch, employees) {
     const done = [];
     // 예약이 남아 있는 건 예약대로 먼저 정리하고, 그다음 예약 없이 남은 어긋난 번호를 시트 기준으로 찾아요
     const finish = async () => {
+      // 📉 승인기록 전체를 읽는 점검이라 기기마다 하루 한 번만 해요 (자리 바꿈은 자주 없어요)
+      const swapKey = "roster_sheetswap_day_" + branch + (window.APP_STORAGE_SUFFIX || "");
+      try {
+        if (localStorage.getItem(swapKey) === today) return;
+      } catch (_) {}
       const sheetGroups = await findSheetSwapGroups_(branch, employees);
+      try {
+        localStorage.setItem(swapKey, today);
+      } catch (_) {}
       if (!sheetGroups.length) return;
       for (const g of sheetGroups) done.push(...(await migrateRosterGroup_(g)));
       const now = Date.now();
@@ -2116,10 +2124,10 @@ function App() {
       managers: managers,
       onSwitchUser: () => setStep("loginName"),
       onChangePin: handleChangePin,
-      onRefresh: () => {
-        setMainKey(k => k + 1);
-        setRefreshToast(true);
-        setTimeout(() => setRefreshToast(false), 1600);
+      onRefresh: skip => {
+        if (!skip) setMainKey(k => k + 1);
+        setRefreshToast(skip ? "🔄 방금 새로 불러왔어요 (1분 뒤에 다시 할 수 있어요)" : "🔄 새로 불러왔어요");
+        setTimeout(() => setRefreshToast(false), skip ? 2200 : 1600);
       }
     }), refreshToast && /*#__PURE__*/React.createElement("div", {
       style: {
@@ -2137,7 +2145,7 @@ function App() {
         boxShadow: "0 4px 14px rgba(0,0,0,0.25)",
         pointerEvents: "none"
       }
-    }, "🔄 새로 불러왔어요"));
+    }, refreshToast));
   }
   return null;
 }
@@ -2865,7 +2873,9 @@ function confirmNightPairIfAny(record, managerName, onPairConfirmed) {
 // 📉 내 휴가현황 읽기 절약 - "올해 1월 1일 ~ 어제" 지난 기록은 하루 한 번만 읽고 폰에 저장해요 (오늘 이후는 매번 새로 읽어요)
 // 이 폰에서 휴가 기록을 하나라도 쓰면(신청·취소·수정·확인 등) 저장해둔 걸 바로 지워서 다음에 처음부터 다시 읽어요
 const MY_PAST_CACHE_PREFIX = "vac_mypast_v1_";
-function clearMyPastCache_() {
+function clearMyPastCache_(dateStr) {
+  // 지난 기록(어제까지)만 저장해 두니, 오늘 이후 날짜를 고친 건 지울 필요가 없어요
+  if (dateStr && dateStr >= koreaTodayStr()) return;
   try {
     Object.keys(localStorage).filter(k => k.indexOf(MY_PAST_CACHE_PREFIX) === 0).forEach(k => localStorage.removeItem(k));
   } catch (_) {}
@@ -2900,20 +2910,20 @@ const VacFacade = {
   // 본인 신청 전용 - employeeId당 하루 1건 중복 방지가 자동으로 보장돼요
   // guard(선택): 트랜잭션 안에서 최신 기록으로 정원 등을 최종 검사하는 함수 (신구조에서만 적용)
   addOnce(branch, dateStr, employeeId, record, guard) {
-    clearMyPastCache_();
+    clearMyPastCache_(dateStr);
     return USE_DAY_DOCS ? window.VacationDayAPI.addOnce(branch, dateStr, employeeId, record, guard) : window.VacationAPI.addOnce(`${employeeId}_${dateStr}`, record);
   },
   // 관리자 대신기록/배정 등 - 같은 사람이 하루에 여러 건 가능
   add(branch, dateStr, record) {
-    clearMyPastCache_();
+    clearMyPastCache_(dateStr);
     return USE_DAY_DOCS ? window.VacationDayAPI.add(branch, dateStr, record) : window.VacationAPI.add(record);
   },
   update(branch, dateStr, id, patch) {
-    clearMyPastCache_();
+    clearMyPastCache_(dateStr);
     return USE_DAY_DOCS ? window.VacationDayAPI.update(branch, dateStr, id, patch) : window.VacationAPI.update(id, patch);
   },
   cancel(branch, dateStr, id) {
-    clearMyPastCache_();
+    clearMyPastCache_(dateStr);
     const p = USE_DAY_DOCS ? window.VacationDayAPI.cancel(branch, dateStr, id) : window.VacationAPI.cancel(id);
     // 🔔 자리가 생겼으면 관심 등록한 사람들에게 알림
     return Promise.resolve(p).then(r => {
@@ -2922,11 +2932,11 @@ const VacFacade = {
     });
   },
   confirm(branch, dateStr, id, managerName) {
-    clearMyPastCache_();
+    clearMyPastCache_(dateStr);
     return USE_DAY_DOCS ? window.VacationDayAPI.confirm(branch, dateStr, id, managerName) : window.VacationAPI.confirm(id, managerName);
   },
   remove(branch, dateStr, id) {
-    clearMyPastCache_();
+    clearMyPastCache_(dateStr);
     const p = USE_DAY_DOCS ? window.VacationDayAPI.remove(branch, dateStr, id) : window.VacationAPI.remove(id);
     return Promise.resolve(p).then(r => {
       notifyVacancy_(branch, dateStr);
@@ -3615,6 +3625,15 @@ function MainScreen({
   const [viewMonth, setViewMonth] = useState(now.getMonth()); // 0-indexed
   const [monthMap, setMonthMap] = useState({}); // { "YYYY-MM-DD": [records] }
   const monthMapYm_ = useRef(""); // monthMap이 어느 달 자료인지 (5일 이내 알림이 이번 달 자료를 같이 쓰려고)
+  // 내가 신청·취소·확인해서 달력이 바뀌면 저장해 둔 그 달 화면도 같이 고쳐요
+  useEffect(() => {
+    const ym = monthMapYm_.current;
+    const c = ym && monthCacheRef.current[ym];
+    if (c && c.map !== monthMap) monthCacheRef.current[ym] = {
+      map: monthMap,
+      at: c.at
+    };
+  }, [monthMap]);
   // 짝수달 1일 오전 9시 진입/10시 퇴장을 놓치지 않도록 1분마다 다시 확인하되, 실제로 그 시간대에
   // 들어가고 나갈 때만 값이 바뀌게 해요. (예전엔 매분 값이 무조건 바뀌어서, 평상시에도 1분마다
   // 달력을 계속 다시 불러오는 낭비가 있었어요 - 이제는 평상시엔 이 값이 그대로 유지돼요.)
@@ -3996,11 +4015,24 @@ function MainScreen({
       setBranchUpcomingUnconfirmed(upcoming);
     }).catch(err => console.error("운용 확인 대기 알림 조회 실패:", err));
   }, [currentUser.id, currentUser.branch, isMidManager, monthMap]);
-  const loadMonth = useCallback((y, m) => {
-    setLoading(true);
+  // 📉 한 번 본 달은 5분 동안 다시 읽지 않고 그대로 보여줘요 (내가 신청·취소한 건 바로 반영 / 🔄 새로고침하면 새로)
+  //  짝수달 1일 9시대(신청이 몰리는 1시간)에는 저장해 둔 화면을 쓰지 않아요
+  const monthCacheRef = useRef({});
+  const peakRef_ = useRef(false);
+  peakRef_.current = inPeakWindow;
+  const loadMonth = useCallback((y, m, force) => {
     const start = `${y}-${pad2(m + 1)}-01`;
     const lastDay = new Date(y, m + 1, 0).getDate();
     const end = `${y}-${pad2(m + 1)}-${pad2(lastDay)}`;
+    const cym = start.slice(0, 7);
+    const cached = monthCacheRef.current[cym];
+    if (!force && !peakRef_.current && cached && Date.now() - cached.at < 5 * 60 * 1000) {
+      monthMapYm_.current = cym;
+      setMonthMap(cached.map);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
     waitForFirestore().then(() => VacFacade.getByRange(start, end, currentUser.branch)).then(list => {
       monthMapYm_.current = start.slice(0, 7);
       const map = {};
@@ -4009,6 +4041,10 @@ function MainScreen({
         map[v.date].push(v);
       });
       Object.values(map).forEach(arr => arr.sort((a, b) => (a.name || "").localeCompare(b.name || "")));
+      monthCacheRef.current[start.slice(0, 7)] = {
+        map,
+        at: Date.now()
+      };
       setMonthMap(map);
     }).catch(err => {
       console.error(err);
@@ -5513,13 +5549,19 @@ function MainScreen({
       alignItems: "center",
       gap: "6px"
     }
-  }, isMidManager && onRefresh && /*#__PURE__*/React.createElement("button", {
+  }, onRefresh && /*#__PURE__*/React.createElement("button", {
     "aria-label": "새로고침",
     style: {
       ...HEADER_ICON_BTN_,
       background: "rgba(29,158,117,0.85)"
     },
     onClick: () => {
+      // 기관사는 1분에 한 번만 새로 읽어요 (계속 눌러도 읽기가 늘지 않게) - 운용은 제한 없이
+      if (!isMidManager && Date.now() - (window.__lastRefreshAt_ || 0) < 60000) {
+        onRefresh(true);
+        return;
+      }
+      window.__lastRefreshAt_ = Date.now();
       window.__keepActingAsManager = actingAsManager;
       onRefresh();
     }
@@ -5650,7 +5692,7 @@ function MainScreen({
       padding: "2px 8px",
       borderRadius: "6px"
     },
-    onClick: () => loadMonth(viewYear, viewMonth)
+    onClick: () => loadMonth(viewYear, viewMonth, true)
   }, loading ? "불러오는 중..." : "🔄 달력 새로고침"), (viewYear !== now.getFullYear() || viewMonth !== now.getMonth()) && /*#__PURE__*/React.createElement("button", {
     style: {
       border: "1px solid rgba(255,255,255,0.4)",
@@ -6752,6 +6794,7 @@ function MainScreen({
     onClose: closeModal
   }, /*#__PURE__*/React.createElement(MyVacationsPanel, {
     currentUser: currentUser,
+    getMonthCache: ym => monthCacheRef.current[ym],
     onChangePin: ghosting ? null : onChangePin,
     onClose: closeModal,
     employees: employees,
@@ -6791,6 +6834,7 @@ function MainScreen({
     onClose: closeModal
   }, /*#__PURE__*/React.createElement(FillStatusPanel, {
     branch: currentUser.branch,
+    getMonthCache: ym => monthCacheRef.current[ym],
     onClose: closeModal,
     employees: employees,
     managers: managers,
@@ -7953,6 +7997,7 @@ function PinChangeBox({
 }
 function MyVacationsPanel({
   currentUser,
+  getMonthCache,
   onChangePin,
   onClose,
   employees,
@@ -8036,29 +8081,56 @@ function MyVacationsPanel({
     const pastKey = `${MY_PAST_CACHE_PREFIX}${currentUser.branch}_${currentUser.id}${window.APP_STORAGE_SUFFIX || ""}`;
     const loadPast = () => {
       if (yesterday < fromDate) return Promise.resolve([]);
+      let c = null;
       try {
-        const c = JSON.parse(localStorage.getItem(pastKey) || "null");
-        if (c && c.day === today && c.from === fromDate && c.name === currentUser.name) return Promise.resolve(c.records || []);
+        c = JSON.parse(localStorage.getItem(pastKey) || "null");
       } catch (_) {}
-      return VacFacade.getMineByRange(currentUser.id, currentUser.branch, fromDate, yesterday, currentUser.name).then(recs => {
+      const valid = c && c.from === fromDate && c.name === currentUser.name && Array.isArray(c.records);
+      if (valid && c.day === today) return Promise.resolve(c.records);
+      // 📉 이미 읽어 둔 날짜는 다시 안 읽고, 그 뒤 새로 생긴 날짜만 이어서 읽어요 (일주일에 한 번은 전체 새로)
+      const needFull = !valid || !c.upTo || !c.fullAt || diffDays_(c.fullAt, today) >= 7;
+      const from = needFull ? fromDate : addDaysStr_(c.upTo, 1);
+      const save = records => {
+        try {
+          localStorage.setItem(pastKey, JSON.stringify({
+            day: today,
+            from: fromDate,
+            name: currentUser.name,
+            upTo: yesterday,
+            fullAt: needFull ? today : c.fullAt,
+            records
+          }));
+        } catch (_) {}
+        return records;
+      };
+      if (!needFull && from > yesterday) return Promise.resolve(save(c.records));
+      return VacFacade.getMineByRange(currentUser.id, currentUser.branch, from, yesterday, currentUser.name).then(recs => {
         // 지난 기록은 "올해 사용 개수"에만 쓰여서 필요한 칸만 저장해요
         const slim = (recs || []).map(v => ({
           date: v.date,
           vacationType: v.vacationType,
           status: v.status
         }));
-        try {
-          localStorage.setItem(pastKey, JSON.stringify({
-            day: today,
-            from: fromDate,
-            name: currentUser.name,
-            records: slim
-          }));
-        } catch (_) {}
-        return slim;
+        return save(needFull ? slim : [...c.records.filter(x => x.date < from), ...slim]);
       });
     };
-    waitForFirestore().then(() => Promise.all([Promise.all([loadPast(), VacFacade.getMineByRange(currentUser.id, currentUser.branch, today, toDate, currentUser.name)]).then(([a, b]) => [...a, ...b]), currentUser.branch === "경산" ? window.HyuchungdangAPI.listMineFrom(currentUser.id, dayBeforeThisYear) : Promise.resolve([])])).then(([records, hyuchungdangRecords]) => {
+    // 📉 오늘~이번 달 말은 달력이 방금(5분 안) 읽어 둔 자료를 같이 쓰고, 다음 달부터만 읽어요
+        const loadFuture = () => {
+          const ym = today.slice(0, 7);
+          const mc = getMonthCache && getMonthCache(ym);
+          if (!mc || Date.now() - mc.at > 5 * 60 * 1000) return VacFacade.getMineByRange(currentUser.id, currentUser.branch, today, toDate, currentUser.name);
+          const monthEnd = `${ym}-${pad2(new Date(+ym.slice(0, 4), +ym.slice(5, 7), 0).getDate())}`;
+          const prevIds = previousIdsOf_(currentUser.name, currentUser.branch, currentUser.id);
+          const mine = [];
+          Object.keys(mc.map || {}).forEach(dt => {
+            if (dt >= today && dt <= monthEnd) (mc.map[dt] || []).forEach(r => {
+              if (r.branch && r.branch !== currentUser.branch) return;
+              if (r.employeeId === currentUser.id && (!r.name || r.name === currentUser.name) || prevIds.includes(r.employeeId) && r.name === currentUser.name) mine.push(r);
+            });
+          });
+          return VacFacade.getMineByRange(currentUser.id, currentUser.branch, addDaysStr_(monthEnd, 1), toDate, currentUser.name).then(rest => [...mine, ...(rest || [])]);
+        };
+        waitForFirestore().then(() => Promise.all([Promise.all([loadPast(), loadFuture()]).then(([a, b]) => [...a, ...b]), currentUser.branch === "경산" ? window.HyuchungdangAPI.listMineFrom(currentUser.id, dayBeforeThisYear) : Promise.resolve([])])).then(([records, hyuchungdangRecords]) => {
       const upcoming = records.filter(v => v.date >= today && isCapacityType(v.vacationType)).sort((a, b) => a.date.localeCompare(b.date));
       setList(upcoming);
 
@@ -10200,6 +10272,7 @@ function renderFloatingWindow_(win, width, onClose, children, headerExtra) {
 // PC에서는 휴가확인 창처럼 전날·당일·다음날 3열, 휴대폰은 하루씩 (좌우로 밀어서 넘기기)
 function FillStatusPanel({
   branch,
+  getMonthCache,
   employees,
   managers,
   holidaySet,
@@ -10329,7 +10402,17 @@ function FillStatusPanel({
     const nextDay = addDays(last, 1);
     // 휴충당은 보고 있는 달(앞뒤 하루 포함)만 읽어요 - 예전엔 전체 기록을 읽어서 읽기 사용량이 많았어요
     const loadHyu = () => window.HyuchungdangAPI.getByRange ? window.HyuchungdangAPI.getByRange(prevDay, nextDay).then(list => (list || []).filter(r => r.branch === branch)) : window.HyuchungdangAPI.listAllForBranch(branch);
-    waitForFirestore().then(() => Promise.all([VacFacade.getByRange(prevDay, nextDay, branch), loadHyu(), window.FillAPI.getMonth(branch, prevDay.slice(0, 7)), window.FillAPI.getMonth(branch, ym), window.FillAPI.getMonth(branch, nextDay.slice(0, 7))])).then(([v, h, prev, cur, next]) => {
+    // 📉 그 달 휴가 기록은 달력이 방금(3분 안) 읽어 둔 걸 같이 쓰고, 앞뒤 하루만 따로 읽어요
+    const loadVacs = () => {
+      const mc = getMonthCache && getMonthCache(ym);
+      if (!mc || Date.now() - mc.at > 3 * 60 * 1000) return VacFacade.getByRange(prevDay, nextDay, branch);
+      const inMonth = [];
+      Object.keys(mc.map || {}).forEach(dt => {
+        if (dt.slice(0, 7) === ym) (mc.map[dt] || []).forEach(v => inMonth.push(v));
+      });
+      return Promise.all([VacFacade.getByRange(prevDay, prevDay, branch), VacFacade.getByRange(nextDay, nextDay, branch)]).then(([a, b]) => [...inMonth, ...(a || []), ...(b || [])]);
+    };
+    waitForFirestore().then(() => Promise.all([loadVacs(), loadHyu(), window.FillAPI.getMonth(branch, prevDay.slice(0, 7)), window.FillAPI.getMonth(branch, ym), window.FillAPI.getMonth(branch, nextDay.slice(0, 7))])).then(([v, h, prev, cur, next]) => {
       setVacs((v || []).filter(r => r.branch === branch && r.status !== "취소됨"));
       // 휴충당은 확인까지 끝난(확정) 사람만 - 그래야 실제 충당 내역이 돼요
       setHyus((h || []).filter(r => r.status === "신청중" && r.confirmedBy && r.substituteDia));
@@ -12913,27 +12996,116 @@ function HyuchungdangAdminPanel({
 
   // 확인자 드롭다운용 - 그 소속 운용 명단 (이름순)
   const branchManagerNames = (managers || []).filter(m => m.branch === branch).map(m => m.name).sort((a, b) => a.localeCompare(b, "ko"));
-  // 📉 읽기 절약 - 올해 1월 1일부터만 읽어요 (1·2월엔 작년 1월부터). 그 전 달로 넘어가면 그때 전체를 한 번 읽어요.
-  const hyuLoadFrom_ = (() => {
-    const t = todayStr();
-    const y = parseInt(t.slice(0, 4), 10) - (parseInt(t.slice(5, 7), 10) <= 2 ? 1 : 0);
-    return `${y}-01-01`;
-  })();
-  const [hyuLoadedAll, setHyuLoadedAll] = useState(false);
-  const load = full => {
+  // 📉 읽기 절약 - 화면에 필요한 기간(최근 2주 ~ 앞으로)만 매번 새로 읽어요. 보고 있는 달이 그보다 앞이면 그 달만 더 읽어요.
+  //  "올해 확정 ○건"에 필요한 지난 기록(2주보다 오래된 것)은 이 기기에 저장해 두고, 새로 생긴 날짜만 이어서 읽어요 (한 달에 한 번은 전체 새로).
+  const hyuLiveFrom_ = addDaysStr_(todayStr(), -14);
+  const hyuFetchedRef_ = useRef({});
+  const load = () => {
     setLoading(true);
-    const useAll = full || hyuLoadedAll || !window.HyuchungdangAPI.getByRange;
-    waitForFirestore().then(() => useAll ? window.HyuchungdangAPI.listAllForBranch(branch) : window.HyuchungdangAPI.getByRange(hyuLoadFrom_, "9999-12-31").then(list => (list || []).filter(r => r.branch === branch))).then(data => {
+    hyuFetchedRef_.current = {};
+    const live = () => window.HyuchungdangAPI.getByRange ? window.HyuchungdangAPI.getByRange(hyuLiveFrom_, "9999-12-31").then(list => (list || []).filter(r => r.branch === branch)) : window.HyuchungdangAPI.listAllForBranch(branch);
+    waitForFirestore().then(live).then(data => {
       setAllRequests(data || []);
-      if (useAll) setHyuLoadedAll(true);
+      setTimeout(() => loadMonthExtra_(viewYearRef_.current, viewMonthRef_.current), 0);
     }).catch(err => alert("불러오기 실패: " + (err && err.message ? err.message : err))).finally(() => setLoading(false));
   };
+  const viewYearRef_ = useRef(viewYear);
+  const viewMonthRef_ = useRef(viewMonth);
+  viewYearRef_.current = viewYear;
+  viewMonthRef_.current = viewMonth;
+  // 최근 2주보다 앞선 달을 보면 그 달만 한 번 더 읽어서 합쳐요
+  const loadMonthExtra_ = (y, m) => {
+    if (!window.HyuchungdangAPI.getByRange) return;
+    const start = `${y}-${pad2(m + 1)}-01`;
+    if (start >= hyuLiveFrom_) return;
+    const key = start.slice(0, 7);
+    if (hyuFetchedRef_.current[key]) return;
+    hyuFetchedRef_.current[key] = true;
+    const end = `${y}-${pad2(m + 1)}-${pad2(new Date(y, m + 1, 0).getDate())}`;
+    const to = end < hyuLiveFrom_ ? end : addDaysStr_(hyuLiveFrom_, -1);
+    waitForFirestore().then(() => window.HyuchungdangAPI.getByRange(addDaysStr_(start, -1), to)).then(list => {
+      const add = (list || []).filter(r => r.branch === branch);
+      setAllRequests(prev => {
+        const mp = new Map(prev.map(r => [r.id, r]));
+        add.forEach(r => {
+          if (!mp.has(r.id)) mp.set(r.id, r);
+        });
+        return Array.from(mp.values());
+      });
+    }).catch(err => {
+      hyuFetchedRef_.current[key] = false;
+      console.warn("휴충당 지난 달 불러오기 실패:", err);
+    });
+  };
+  // 그 해 확정 건수용 지난 기록 (최근 2주보다 오래된 것) - 이 기기에 저장해 두고 이어서 읽어요
+  const [hyuPast_, setHyuPast_] = useState({});
+  const hyuPastBusy_ = useRef({});
+  const ensureHyuPast_ = year => {
+    if (!window.HyuchungdangAPI.getByRange || hyuPastBusy_.current[year]) return;
+    const today = todayStr();
+    const yStart = `${year}-01-01`;
+    const yEnd = `${year}-12-31`;
+    const cut = addDaysStr_(hyuLiveFrom_, -1);
+    const target = yEnd < cut ? yEnd : cut;
+    if (target < yStart) {
+      setHyuPast_(prev => prev[year] ? prev : {
+        ...prev,
+        [year]: []
+      });
+      return;
+    }
+    const key = `hyu_past_v1_${branch}${window.APP_STORAGE_SUFFIX || ""}_${year}`;
+    let c = null;
+    try {
+      c = JSON.parse(localStorage.getItem(key) || "null");
+    } catch (_) {}
+    const valid = c && Array.isArray(c.recs) && c.upTo && c.fullAt;
+    const needFull = !valid || diffDays_(c.fullAt, today) >= 30;
+    if (!needFull && c.upTo >= target) {
+      setHyuPast_(prev => ({
+        ...prev,
+        [year]: c.recs
+      }));
+      return;
+    }
+    const from = needFull ? yStart : addDaysStr_(c.upTo, 1);
+    hyuPastBusy_.current[year] = true;
+    waitForFirestore().then(() => window.HyuchungdangAPI.getByRange(from, target)).then(list => {
+      const slim = (list || []).filter(r => r.branch === branch).map(r => ({
+        id: r.id,
+        employeeId: r.employeeId,
+        date: r.date,
+        status: r.status,
+        confirmed: !!r.confirmedBy
+      }));
+      let recs = slim;
+      if (!needFull) {
+        const mp = new Map(c.recs.map(r => [r.id, r]));
+        slim.forEach(r => mp.set(r.id, r));
+        recs = Array.from(mp.values());
+      }
+      try {
+        localStorage.setItem(key, JSON.stringify({
+          upTo: target,
+          fullAt: needFull ? today : c.fullAt,
+          recs
+        }));
+      } catch (_) {}
+      setHyuPast_(prev => ({
+        ...prev,
+        [year]: recs
+      }));
+    }).catch(err => console.warn("휴충당 지난 기록 불러오기 실패:", err)).finally(() => {
+      hyuPastBusy_.current[year] = false;
+    });
+  };
   useEffect(() => {
-    // 불러온 범위보다 이전 달을 보면 그때 전체를 읽어요
-    if (!hyuLoadedAll && `${viewYear}-${pad2(viewMonth + 1)}-01` < hyuLoadFrom_) load(true);
+    loadMonthExtra_(viewYear, viewMonth);
+    ensureHyuPast_(String(viewYear));
   }, [viewYear, viewMonth]);
   useEffect(() => {
     load();
+    ensureHyuPast_(todayStr().slice(0, 4));
   }, []);
   const changeMonth = delta => {
     let y = viewYear;
@@ -13054,7 +13226,11 @@ function HyuchungdangAdminPanel({
   // 그 직원이 올해 확정(충당교번+확인까지 마침)한 휴충당 총 건수
   const confirmedCountForEmployee = (empId, dateStr) => {
     const year = dateStr.slice(0, 4);
-    return allRequests.filter(r => r.employeeId === empId && r.date.startsWith(year) && r.status !== "취소됨" && r.confirmedBy).length;
+    const liveIds = new Set(allRequests.map(r => r.id));
+    const live = allRequests.filter(r => r.employeeId === empId && r.date.startsWith(year) && r.status !== "취소됨" && r.confirmedBy).length;
+    // 최근 2주보다 오래된 기록은 저장해 둔 것에서 세요 (화면에 이미 읽힌 건 빼고)
+    const past = (hyuPast_[year] || []).filter(r => !liveIds.has(r.id) && r.employeeId === empId && r.date.startsWith(year) && r.status !== "취소됨" && r.confirmed).length;
+    return live + past;
   };
 
   // 목록 안의 특정 신청 건을 부분 수정 (충당교번/확인자) - 로컬 상태도 같이 갱신
