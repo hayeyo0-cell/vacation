@@ -6156,27 +6156,7 @@ function MainScreen({
         alignItems: "center",
         gap: "8px"
       }
-    }, "휴가자 ", activeCount, "명", gyeongsanInfo && ` · 보장대상 ${gyeongsanInfo.capacityCount}/${gyeongsanInfo.capacity}명 (여유 ${gyeongsanInfo.remain}명)`, isMidManager && /*#__PURE__*/React.createElement("button", {
-      type: "button",
-      style: {
-        color: "#1a73e8",
-        fontWeight: 700,
-        background: "none",
-        border: "none",
-        padding: 0,
-        fontFamily: "inherit",
-        textDecoration: "underline",
-        cursor: "pointer",
-        userSelect: "none",
-        WebkitUserSelect: "none"
-      },
-      onClick: () => renumberDayPriorities_(selectedDate, currentUser.branch, freshRecords => {
-        setMonthMap(prev => ({
-          ...prev,
-          [selectedDate]: freshRecords
-        }));
-      })
-    }, "🔄 순번 정리"))), !(isMidManager && isWideScreen) && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+    }, "휴가자 ", activeCount, "명", gyeongsanInfo && ` · 보장대상 ${gyeongsanInfo.capacityCount}/${gyeongsanInfo.capacity}명 (여유 ${gyeongsanInfo.remain}명)`)), !(isMidManager && isWideScreen) && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
       style: {
         display: "flex",
         alignItems: "center",
@@ -6212,28 +6192,7 @@ function MainScreen({
         gap: "8px",
         flexWrap: "wrap"
       }
-    }, "휴가자 ", activeCount, "명", gyeongsanInfo && ` · 보장대상 ${gyeongsanInfo.capacityCount}/${gyeongsanInfo.capacity}명 (여유 ${gyeongsanInfo.remain}명)`, isMidManager && /*#__PURE__*/React.createElement("button", {
-      type: "button",
-      style: {
-        color: "#1a73e8",
-        fontWeight: 700,
-        fontSize: "12px",
-        background: "none",
-        border: "none",
-        padding: 0,
-        fontFamily: "inherit",
-        textDecoration: "underline",
-        cursor: "pointer",
-        userSelect: "none",
-        WebkitUserSelect: "none"
-      },
-      onClick: () => renumberDayPriorities_(selectedDate, currentUser.branch, freshRecords => {
-        setMonthMap(prev => ({
-          ...prev,
-          [selectedDate]: freshRecords
-        }));
-      })
-    }, "🔄 순번 정리")), !isMidManager && /*#__PURE__*/React.createElement("div", {
+    }, "휴가자 ", activeCount, "명", gyeongsanInfo && ` · 보장대상 ${gyeongsanInfo.capacityCount}/${gyeongsanInfo.capacity}명 (여유 ${gyeongsanInfo.remain}명)`), !isMidManager && /*#__PURE__*/React.createElement("div", {
       style: {
         fontSize: "13px",
         color: "#1b3a5c",
@@ -6775,16 +6734,6 @@ function MainScreen({
       openPanel(setShowImportTest);
     }
   }, "가져오기 테스트"), /*#__PURE__*/React.createElement("button", {
-    style: {
-      ...styles.button,
-      border: "1px dashed #e08a20",
-      color: "#e08a20"
-    },
-    onClick: () => {
-      setShowAdminMenu(false);
-      openPanel(setShowDataReset);
-    }
-  }, "🗑️ 데이터 초기화"), /*#__PURE__*/React.createElement("button", {
     style: modal.closeBtn,
     onClick: closeModal
   }, "닫기"))), showAdmin && /*#__PURE__*/React.createElement(ErrorBoundary, {
@@ -13415,13 +13364,6 @@ function HyuchungdangAdminPanel({
   }, "🔁 휴충당 신청 현황"), /*#__PURE__*/React.createElement("div", {
     style: cal.headerBtnRow
   }, /*#__PURE__*/React.createElement("button", {
-    style: {
-      ...adminStyles.adminBtn,
-      fontSize: "10px"
-    },
-    onClick: handleFillMissingTimestamps,
-    title: "신청 시각이 비어있는 옛날 건에만 지금 시각을 채워요"
-  }, "⏱️ 시각 채우기"), /*#__PURE__*/React.createElement("button", {
     style: adminStyles.adminBtn,
     onClick: onClose
   }, "닫기"))), /*#__PURE__*/React.createElement("div", {
