@@ -5521,25 +5521,47 @@ function MainScreen({
       ...cal.header,
       position: "relative"
     }
-  }, onRefresh && /*#__PURE__*/React.createElement("div", {
-    // 맨 위 오른쪽 한 줄 - 메뉴는 이 줄 아래로 살짝 내려가서 겹치지 않아요
+  }, /*#__PURE__*/React.createElement("div", {
+    style: cal.headerTop
+  }, /*#__PURE__*/React.createElement("div", {
     style: {
       display: "flex",
-      justifyContent: "flex-end",
-      margin: "-12px -6px 6px 0"
+      alignItems: "center",
+      // 새로고침이 있으면 이름 줄이 한 줄을 다 쓰고, 메뉴는 항상 다음 줄로 내려가요 (겹치지 않게)
+      ...(onRefresh ? {
+        width: "100%"
+      } : {})
     }
-  }, /*#__PURE__*/React.createElement("button", {
+  }, /*#__PURE__*/React.createElement("div", {
+    style: cal.userName
+  }, currentUser === null || currentUser === void 0 ? void 0 : currentUser.name, "님"), isMidManager && /*#__PURE__*/React.createElement("button", {
+    style: cal.switchUserBtn,
+    onClick: onSwitchUser
+  }, "전환"), canActAsManager && actingAsManager && /*#__PURE__*/React.createElement("span", {
+    style: {
+      fontSize: "11px",
+      fontWeight: 700,
+      background: "#FAEEDA",
+      color: "#633806",
+      padding: "2px 7px",
+      borderRadius: "6px",
+      marginLeft: "6px",
+      whiteSpace: "nowrap"
+    }
+  }, "운용 중"), onRefresh && /*#__PURE__*/React.createElement("button", {
     "aria-label": "새로고침",
     style: {
+      marginLeft: "auto",
       border: "none",
-      background: "transparent",
-      padding: "4px 6px",
+      background: "rgba(255,255,255,0.10)",
+      borderRadius: "16px",
+      padding: "5px 9px",
       display: "flex",
       flexDirection: "row",
       alignItems: "center",
       gap: "4px",
-      opacity: 0.8,
-      cursor: "pointer"
+      cursor: "pointer",
+      flexShrink: 0
     },
     onClick: e => {
       // 기관사는 1분에 한 번만 새로 읽어요 (계속 눌러도 읽기가 늘지 않게) - 운용은 제한 없이
@@ -5562,40 +5584,17 @@ function MainScreen({
     }
   }, /*#__PURE__*/React.createElement("span", {
     style: {
-      fontSize: "15px",
+      fontSize: "16px",
       lineHeight: 1,
       display: "inline-block"
     }
   }, "🔄"), /*#__PURE__*/React.createElement("span", {
     style: {
-      fontSize: "12px",
-      color: "#cfd6e4",
+      fontSize: "13px",
+      color: "#e6ebf2",
       fontWeight: 700
     }
   }, "새로고침"))), /*#__PURE__*/React.createElement("div", {
-    style: cal.headerTop
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: "flex",
-      alignItems: "center"
-    }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: cal.userName
-  }, currentUser === null || currentUser === void 0 ? void 0 : currentUser.name, "님"), isMidManager && /*#__PURE__*/React.createElement("button", {
-    style: cal.switchUserBtn,
-    onClick: onSwitchUser
-  }, "전환"), canActAsManager && actingAsManager && /*#__PURE__*/React.createElement("span", {
-    style: {
-      fontSize: "11px",
-      fontWeight: 700,
-      background: "#FAEEDA",
-      color: "#633806",
-      padding: "2px 7px",
-      borderRadius: "6px",
-      marginLeft: "6px",
-      whiteSpace: "nowrap"
-    }
-  }, "운용 중")), /*#__PURE__*/React.createElement("div", {
     style: {
       ...cal.headerBtnRow,
       marginLeft: "auto",
