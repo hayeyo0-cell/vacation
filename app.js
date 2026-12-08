@@ -5519,26 +5519,27 @@ function MainScreen({
   }, /*#__PURE__*/React.createElement("div", {
     style: {
       ...cal.header,
-      position: "relative",
-      ...(onRefresh ? {
-        paddingTop: "36px"
-      } : {})
+      position: "relative"
     }
-  }, onRefresh && /*#__PURE__*/React.createElement("button", {
+  }, onRefresh && /*#__PURE__*/React.createElement("div", {
+    // 맨 위 오른쪽 한 줄 - 메뉴는 이 줄 아래로 살짝 내려가서 겹치지 않아요
+    style: {
+      display: "flex",
+      justifyContent: "flex-end",
+      margin: "-12px -6px 6px 0"
+    }
+  }, /*#__PURE__*/React.createElement("button", {
     "aria-label": "새로고침",
     style: {
-      position: "absolute",
-      top: "4px",
-      right: "6px",
       border: "none",
       background: "transparent",
       padding: "4px 6px",
       display: "flex",
-      flexDirection: "column",
+      flexDirection: "row",
       alignItems: "center",
+      gap: "4px",
       opacity: 0.8,
-      cursor: "pointer",
-      zIndex: 2
+      cursor: "pointer"
     },
     onClick: e => {
       // 기관사는 1분에 한 번만 새로 읽어요 (계속 눌러도 읽기가 늘지 않게) - 운용은 제한 없이
@@ -5561,18 +5562,17 @@ function MainScreen({
     }
   }, /*#__PURE__*/React.createElement("span", {
     style: {
-      fontSize: "17px",
-      lineHeight: 1.1,
+      fontSize: "15px",
+      lineHeight: 1,
       display: "inline-block"
     }
   }, "🔄"), /*#__PURE__*/React.createElement("span", {
     style: {
-      fontSize: "10px",
+      fontSize: "12px",
       color: "#cfd6e4",
-      marginTop: "1px",
       fontWeight: 700
     }
-  }, "새로고침")), /*#__PURE__*/React.createElement("div", {
+  }, "새로고침"))), /*#__PURE__*/React.createElement("div", {
     style: cal.headerTop
   }, /*#__PURE__*/React.createElement("div", {
     style: {
