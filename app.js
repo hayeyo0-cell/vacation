@@ -5517,8 +5517,62 @@ function MainScreen({
   return /*#__PURE__*/React.createElement("div", {
     style: cal.wrap
   }, /*#__PURE__*/React.createElement("div", {
-    style: cal.header
-  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      ...cal.header,
+      position: "relative",
+      ...(onRefresh ? {
+        paddingTop: "36px"
+      } : {})
+    }
+  }, onRefresh && /*#__PURE__*/React.createElement("button", {
+    "aria-label": "새로고침",
+    style: {
+      position: "absolute",
+      top: "4px",
+      right: "6px",
+      border: "none",
+      background: "transparent",
+      padding: "4px 6px",
+      display: "flex",
+      flexDirection: "column",
+      alignItems: "center",
+      opacity: 0.8,
+      cursor: "pointer",
+      zIndex: 2
+    },
+    onClick: e => {
+      // 기관사는 1분에 한 번만 새로 읽어요 (계속 눌러도 읽기가 늘지 않게) - 운용은 제한 없이
+      if (!isMidManager && Date.now() - (window.__lastRefreshAt_ || 0) < 60000) {
+        onRefresh(true);
+        return;
+      }
+      try {
+        e.currentTarget.firstChild.animate([{
+          transform: "rotate(0deg)"
+        }, {
+          transform: "rotate(360deg)"
+        }], {
+          duration: 500
+        });
+      } catch (_) {}
+      window.__lastRefreshAt_ = Date.now();
+      window.__keepActingAsManager = actingAsManager;
+      setTimeout(() => onRefresh(), 350);
+    }
+  }, /*#__PURE__*/React.createElement("span", {
+    style: {
+      fontSize: "17px",
+      lineHeight: 1.1,
+      display: "inline-block"
+    }
+  }, "🔄"), /*#__PURE__*/React.createElement("span", {
+    style: {
+      fontSize: "10px",
+      color: "#cfd6e4",
+      marginTop: "1px",
+      fontWeight: 700
+    }
+  }, "새로고침")), /*#__PURE__*/React.createElement("div", {
     style: cal.headerTop
   }, /*#__PURE__*/React.createElement("div", {
     style: {
@@ -5549,23 +5603,7 @@ function MainScreen({
       alignItems: "center",
       gap: "6px"
     }
-  }, onRefresh && /*#__PURE__*/React.createElement("button", {
-    "aria-label": "새로고침",
-    style: {
-      ...HEADER_ICON_BTN_,
-      background: "rgba(29,158,117,0.85)"
-    },
-    onClick: () => {
-      // 기관사는 1분에 한 번만 새로 읽어요 (계속 눌러도 읽기가 늘지 않게) - 운용은 제한 없이
-      if (!isMidManager && Date.now() - (window.__lastRefreshAt_ || 0) < 60000) {
-        onRefresh(true);
-        return;
-      }
-      window.__lastRefreshAt_ = Date.now();
-      window.__keepActingAsManager = actingAsManager;
-      onRefresh();
-    }
-  }, headerBtnInner_("🔄", "새로고침")), (isAdmin || isSuperAdmin) && !ghosting && /*#__PURE__*/React.createElement("button", {
+  }, (isAdmin || isSuperAdmin) && !ghosting && /*#__PURE__*/React.createElement("button", {
     "aria-label": "관리자 메뉴",
     style: {
       ...HEADER_ICON_BTN_,
