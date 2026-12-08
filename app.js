@@ -11892,8 +11892,8 @@ ${hyuHtml}${chHtml}
 <div class="pt">출력 ${esc(fmtStamp_(new Date().toISOString()))}</div>
 </div>`;
     const css = `${scope} .doc{font-family:sans-serif;color:#000;width:100%;max-width:210mm;box-sizing:border-box;padding:10mm 12mm 10mm 10mm;margin:0 auto;-webkit-print-color-adjust:exact;print-color-adjust:exact;page-break-inside:avoid}
-${scope} .ttl{text-align:center;font-size:20px;font-weight:800;letter-spacing:5px;margin-bottom:3mm}
-${scope} .hd{display:flex;justify-content:space-between;font-size:13px;font-weight:700;margin-bottom:1.5mm}
+${scope} .ttl{text-align:center;font-size:32px;font-weight:800;letter-spacing:9px;margin-bottom:4mm}
+${scope} .hd{display:flex;justify-content:space-between;align-items:flex-end;font-size:20px;font-weight:800;margin-bottom:2mm}
 ${scope} .wd{background:#e8dcff;padding:0 4px}
 ${scope} .t{width:100%;border-collapse:collapse;table-layout:fixed;margin-top:-1px;font-size:${fontPx}px}
 ${scope} .t td,${scope} .t th{border:1px solid #333;padding:0 1mm;text-align:center;height:${rowMm.toFixed(1)}mm;font-weight:400;overflow:hidden;white-space:nowrap}
