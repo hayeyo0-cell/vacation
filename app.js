@@ -1190,6 +1190,8 @@ class ErrorBoundary extends React.Component {
 function App() {
   // step: "loading" | "chooseBranch" | "nameAndCode" | "setPin" | "loginName" | "loginPin" | "main"
   const [step, setStep] = useState("loading");
+  const [mainKey, setMainKey] = useState(0); // 🔄 새로고침 - 바뀌면 메인 화면만 새로 그리고 기록을 다시 받아와요 (로그인 유지)
+  const [refreshToast, setRefreshToast] = useState(false);
   const [rawEmployees, setEmployees] = useState([]); // 시트 그대로
   const [rosterVersion, setRosterVersion] = useState(0); // 교번 변경 예약이 바뀌면 +1 → 명단 다시 계산
   // 화면 전체에서 쓰는 명단은 "오늘 기준"으로 교번 변경 예약을 반영한 것
@@ -2105,15 +2107,37 @@ function App() {
 
   // 메인 화면 - 날짜별 조회
   if (step === "main") {
-    return /*#__PURE__*/React.createElement(MainScreen, {
+    return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(MainScreen, {
+      key: mainKey,
       currentUser: loginTarget || {
         ...selectedEmp
       },
       employees: employees,
       managers: managers,
       onSwitchUser: () => setStep("loginName"),
-      onChangePin: handleChangePin
-    });
+      onChangePin: handleChangePin,
+      onRefresh: () => {
+        setMainKey(k => k + 1);
+        setRefreshToast(true);
+        setTimeout(() => setRefreshToast(false), 1600);
+      }
+    }), refreshToast && /*#__PURE__*/React.createElement("div", {
+      style: {
+        position: "fixed",
+        left: "50%",
+        bottom: "24px",
+        transform: "translateX(-50%)",
+        background: "#085041",
+        color: "#fff",
+        padding: "10px 18px",
+        borderRadius: "20px",
+        fontSize: "14px",
+        fontWeight: 700,
+        zIndex: 9999,
+        boxShadow: "0 4px 14px rgba(0,0,0,0.25)",
+        pointerEvents: "none"
+      }
+    }, "🔄 새로 불러왔어요"));
   }
   return null;
 }
@@ -3198,6 +3222,7 @@ function MainScreen({
   employees,
   managers,
   onSwitchUser,
+  onRefresh,
   onChangePin
 }) {
   const isSuperAdmin = isSuperAdminUser(realCurrentUser);
@@ -3205,7 +3230,12 @@ function MainScreen({
   const ghosting = false;
   // 슈퍼관리자(권재림)는 "운용" 버튼으로 기관사↔운용 화면을 자유롭게 오갈 수 있어요.
   // 운용으로 등록돼있지 않아도 이 토글로 운용 화면(대신 기록·확인·휴충당 관리 등)에 들어갈 수 있어요.
-  const [actingAsManager, setActingAsManager] = useState(false);
+  // 🔄 새로고침 뒤에도 "운용 중" 상태를 그대로 이어가요
+  const [actingAsManager, setActingAsManager] = useState(() => {
+    const v = !!window.__keepActingAsManager;
+    window.__keepActingAsManager = false;
+    return v;
+  });
   const currentUser = realCurrentUser;
   const isAdmin = isAdminUser(currentUser);
   // 슈퍼관리자·관리자(권세환 등)는 운용 화면으로 전환할 수 있어요
@@ -5464,7 +5494,17 @@ function MainScreen({
       alignItems: "center",
       gap: "6px"
     }
-  }, (isAdmin || isSuperAdmin) && !ghosting && /*#__PURE__*/React.createElement("button", {
+  }, isMidManager && onRefresh && /*#__PURE__*/React.createElement("button", {
+    "aria-label": "새로고침",
+    style: {
+      ...HEADER_ICON_BTN_,
+      background: "rgba(29,158,117,0.85)"
+    },
+    onClick: () => {
+      window.__keepActingAsManager = actingAsManager;
+      onRefresh();
+    }
+  }, headerBtnInner_("🔄", "새로고침")), (isAdmin || isSuperAdmin) && !ghosting && /*#__PURE__*/React.createElement("button", {
     "aria-label": "관리자 메뉴",
     style: {
       ...HEADER_ICON_BTN_,
@@ -10178,6 +10218,17 @@ function FillStatusPanel({
   const [savingDate, setSavingDate] = useState(null);
   const [bigDate, setBigDate] = useState(null); // 📤 보내기용 이미지를 만드는 날짜 (화면 밖에 그려서 사진으로 만들어요)
   const [sharingDate, setSharingDate] = useState(null);
+  // 🗂️ 모아보기 - 한 달 전 ~ 일주일 뒤 문서를 PDF처럼 크게 보는 읽기 전용 화면
+  const [docView, setDocView] = useState(null); // { from, to, loading }
+  const [dvZoom, setDvZoom] = useState(1); // 1 = 폭맞춤
+  const [dvFit, setDvFit] = useState(1);
+  const [dvIdx, setDvIdx] = useState(0);
+  const dvScrollRef = useRef(null);
+  const dvCacheRef = useRef({
+    key: null,
+    pages: [],
+    css: ""
+  });
   // 충당 알림 받을 사람 - 전체 공개 전이면 시험 참여자(설정 문서 previewNames + 슈퍼관리자)만
   const [fillPushAllow_, setFillPushAllow_] = useState(SUPER_ADMIN_NAMES.slice());
   useEffect(() => {
@@ -11595,8 +11646,8 @@ function FillStatusPanel({
   };
 
   // 🖨️ 문서 출력 - 그날 충당표를 "교번운용 현황" 종이 양식처럼 A4 한 장으로 인쇄(또는 PDF 저장)해요
-  const printFillDoc_ = dateStr => {
-    if (isDirty(dateStr) && !confirm("저장하지 않은 내용은 문서에 들어가지 않아요.\n저장된 내용으로 출력할까요?")) return;
+  // 📄 그날 「교번운용 현황」 문서(HTML·CSS)를 만들어요 - 🖨️ 문서 출력과 🗂️ 모아보기가 같이 써요
+  const fillDocParts_ = (dateStr, scope) => {
     const day = buildDay(dateStr, false);
     const info = fillDays[dateStr] || null;
     const esc = v => String(v == null ? "" : v).replace(/[&<>"]/g, ch => ({
@@ -11714,23 +11765,33 @@ ${hyuHtml}${chHtml}
 <table class="t">${COLG}<tr><th class="side" style="height:${(memoLines * rowMm).toFixed(1)}mm;line-height:1.6">비<br>고</th><td colspan="7" class="l memo">${esc(memoText).replace(/\n/g, "<br>")}</td></tr></table>
 <div class="pt">출력 ${esc(fmtStamp_(new Date().toISOString()))}</div>
 </div>`;
+    const css = `${scope} .doc{font-family:sans-serif;color:#000;width:100%;max-width:210mm;box-sizing:border-box;padding:10mm 12mm 10mm 10mm;margin:0 auto;-webkit-print-color-adjust:exact;print-color-adjust:exact;page-break-inside:avoid}
+${scope} .ttl{text-align:center;font-size:20px;font-weight:800;letter-spacing:5px;margin-bottom:3mm}
+${scope} .hd{display:flex;justify-content:space-between;font-size:13px;font-weight:700;margin-bottom:1.5mm}
+${scope} .wd{background:#e8dcff;padding:0 4px}
+${scope} .t{width:100%;border-collapse:collapse;table-layout:fixed;margin-top:-1px;font-size:${fontPx}px}
+${scope} .t td,${scope} .t th{border:1px solid #333;padding:0 1mm;text-align:center;height:${rowMm.toFixed(1)}mm;font-weight:400;overflow:hidden;white-space:nowrap}
+${scope} .t th{background:#f1f1f1;font-weight:700}
+${scope} .side{width:9mm;font-weight:700;line-height:1.35;background:#fafafa!important;white-space:normal!important}
+${scope} .w0{width:14mm}${scope} .w1{width:20mm}
+${scope} .b{font-weight:800}${scope} .g{color:#666}${scope} .l{text-align:left}
+${scope} .t td.memo{text-align:left;white-space:normal;vertical-align:top;line-height:1.5;padding:1.5mm 2mm;height:auto}
+${scope} .sm{font-size:9px;color:#444}
+${scope} .cf{display:flex;justify-content:flex-end;margin-top:3mm}
+${scope} .pt{text-align:right;font-size:9px;color:#777;margin-top:1.5mm}`;
+    return {
+      html,
+      css
+    };
+  };
+  const printFillDoc_ = dateStr => {
+    if (isDirty(dateStr) && !confirm("저장하지 않은 내용은 문서에 들어가지 않아요.\n저장된 내용으로 출력할까요?")) return;
+    const parts_ = fillDocParts_(dateStr, "#fillPrintRoot");
+    const html = parts_.html;
     const css = `@page{size:A4 portrait;margin:0}
 @media screen{#fillPrintRoot{display:none}}
 @media print{body>*:not(#fillPrintRoot){display:none!important}html,body{background:#fff!important;height:auto!important;overflow:visible!important;margin:0!important;padding:0!important}#fillPrintRoot{display:block!important}}
-#fillPrintRoot .doc{font-family:sans-serif;color:#000;width:100%;max-width:210mm;box-sizing:border-box;padding:10mm 12mm 10mm 10mm;margin:0 auto;-webkit-print-color-adjust:exact;print-color-adjust:exact;page-break-inside:avoid}
-#fillPrintRoot .ttl{text-align:center;font-size:20px;font-weight:800;letter-spacing:5px;margin-bottom:3mm}
-#fillPrintRoot .hd{display:flex;justify-content:space-between;font-size:13px;font-weight:700;margin-bottom:1.5mm}
-#fillPrintRoot .wd{background:#e8dcff;padding:0 4px}
-#fillPrintRoot .t{width:100%;border-collapse:collapse;table-layout:fixed;margin-top:-1px;font-size:${fontPx}px}
-#fillPrintRoot .t td,#fillPrintRoot .t th{border:1px solid #333;padding:0 1mm;text-align:center;height:${rowMm.toFixed(1)}mm;font-weight:400;overflow:hidden;white-space:nowrap}
-#fillPrintRoot .t th{background:#f1f1f1;font-weight:700}
-#fillPrintRoot .side{width:9mm;font-weight:700;line-height:1.35;background:#fafafa!important;white-space:normal!important}
-#fillPrintRoot .w0{width:14mm}#fillPrintRoot .w1{width:20mm}
-#fillPrintRoot .b{font-weight:800}#fillPrintRoot .g{color:#666}#fillPrintRoot .l{text-align:left}
-#fillPrintRoot .t td.memo{text-align:left;white-space:normal;vertical-align:top;line-height:1.5;padding:1.5mm 2mm;height:auto}
-#fillPrintRoot .sm{font-size:9px;color:#444}
-#fillPrintRoot .cf{display:flex;justify-content:flex-end;margin-top:3mm}
-#fillPrintRoot .pt{text-align:right;font-size:9px;color:#777;margin-top:1.5mm}`;
+` + parts_.css;
     try {
       document.getElementById("fillPrintRoot")?.remove();
       document.getElementById("fillPrintStyle")?.remove();
@@ -12104,6 +12165,316 @@ ${hyuHtml}${chHtml}
     }, "✅ 충당 확인", savedInfo.shift ? ` ${savedInfo.shift}` : "", savedInfo.savedAt ? ` (${fmtStamp_(savedInfo.savedAt)})` : "")));
     return ReactDOM.createPortal(node, document.body);
   };
+  const dvPageEls_ = () => {
+    const sc = dvScrollRef.current;
+    return sc ? Array.from(sc.querySelectorAll("[data-dvpage]")) : [];
+  };
+  const dvGoTo_ = (i, smooth) => {
+    const sc = dvScrollRef.current;
+    const els = dvPageEls_();
+    if (!sc || !els.length) return;
+    const k = Math.max(0, Math.min(els.length - 1, i));
+    const top = sc.scrollTop + els[k].getBoundingClientRect().top - sc.getBoundingClientRect().top - 10;
+    try {
+      sc.scrollTo({
+        top,
+        behavior: smooth ? "smooth" : "auto"
+      });
+    } catch (_) {
+      sc.scrollTop = top;
+    }
+    setDvIdx(k);
+  };
+  const dvCalcFit_ = () => {
+    const sc = dvScrollRef.current;
+    if (!sc) return;
+    const w = sc.clientWidth - 28;
+    setDvFit(Math.max(0.3, Math.min(1.6, w / (210 * 96 / 25.4))));
+  };
+  // 문서가 A4보다 길면 그 장만 살짝 줄여서 한 장에 맞춰요 (문서 출력과 같은 방식)
+  const dvFitPages_ = () => {
+    dvPageEls_().forEach(pg => {
+      try {
+        const doc = pg.querySelector(".doc");
+        if (!doc) return;
+        doc.style.zoom = "";
+        const H = pg.clientHeight - 2;
+        const h = doc.scrollHeight;
+        if (h > H) doc.style.zoom = String(Math.max(0.5, Math.floor(H / h * 1000) / 1000));
+      } catch (_) {}
+    });
+  };
+  const openDocView_ = () => {
+    const today = koreaTodayStr();
+    const from = addDays(today, -30);
+    const to = addDays(today, 7);
+    setDocView({
+      from,
+      to,
+      loading: true
+    });
+    setDvZoom(1);
+    const months = [];
+    for (let ym = addDays(from, -1).slice(0, 7); ym <= to.slice(0, 7);) {
+      months.push(ym);
+      const [y, m] = ym.split("-").map(Number);
+      ym = m === 12 ? `${y + 1}-01` : `${y}-${pad2(m + 1)}`;
+    }
+    // 한 번 열 때 그 기간만 읽어요 (휴가 약 39일치 + 휴충당 + 충당 문서 2~3개)
+    const loadHyu = () => window.HyuchungdangAPI.getByRange ? window.HyuchungdangAPI.getByRange(addDays(from, -1), to).then(list => (list || []).filter(r => r.branch === branch)) : window.HyuchungdangAPI.listAllForBranch(branch);
+    waitForFirestore().then(() => Promise.all([VacFacade.getByRange(addDays(from, -1), to, branch), loadHyu(), ...months.map(m => window.FillAPI.getMonth(branch, m))])).then(([v, h, ...fs]) => {
+      const vs = (v || []).filter(r => r.branch === branch && r.status !== "취소됨");
+      const hs = (h || []).filter(r => r.status === "신청중" && r.confirmedBy && r.substituteDia);
+      const merge = (prev, add) => {
+        const m = new Map((prev || []).map(r => [r.id, r]));
+        add.forEach(r => m.set(r.id, r));
+        return Array.from(m.values());
+      };
+      setVacs(prev => merge(prev, vs));
+      setHyus(prev => merge(prev, hs));
+      setFillDays(prev => {
+        const o = {
+          ...prev
+        };
+        fs.forEach(f => Object.assign(o, f || {}));
+        return o;
+      });
+      setDocView(dv => dv ? {
+        ...dv,
+        loading: false
+      } : dv);
+      setTimeout(() => {
+        dvCalcFit_();
+        setTimeout(() => {
+          dvFitPages_();
+          const els = dvPageEls_();
+          const ti = els.findIndex(el => el.getAttribute("data-dvpage") === today);
+          dvGoTo_(ti >= 0 ? ti : 0, false);
+        }, 80);
+      }, 30);
+    }).catch(err => {
+      console.error("모아보기 불러오기 실패:", err);
+      alert("모아보기를 불러오지 못했어요. 잠시 후 다시 시도해 주세요.");
+      setDocView(null);
+    });
+  };
+  const renderDocView_ = () => {
+    if (!docView) return null;
+    const today = koreaTodayStr();
+    const dates = [];
+    for (let d = docView.from; d <= docView.to; d = addDays(d, 1)) dates.push(d);
+    let pages = [];
+    let css = "";
+    if (!docView.loading) {
+      const c = dvCacheRef.current;
+      if (c.key && c.key.vacs === vacs && c.key.hyus === hyus && c.key.fillDays === fillDays && c.key.from === docView.from) {
+        pages = c.pages;
+        css = c.css;
+      } else {
+        pages = dates.map(d => {
+          const sc = "fdv" + d.replace(/-/g, "");
+          try {
+            const p = fillDocParts_(d, "#" + sc);
+            css += p.css + "\n";
+            return {
+              d,
+              sc,
+              html: p.html
+            };
+          } catch (e) {
+            console.warn("모아보기 문서 만들기 실패:", d, e);
+            return {
+              d,
+              sc,
+              html: `<div class="doc" style="padding:20mm;color:#999">${d} 문서를 만들지 못했어요</div>`
+            };
+          }
+        });
+        dvCacheRef.current = {
+          key: {
+            vacs,
+            hyus,
+            fillDays,
+            from: docView.from
+          },
+          pages,
+          css
+        };
+        setTimeout(dvFitPages_, 60);
+      }
+    }
+    const scale = dvFit * dvZoom;
+    const barBtn = {
+      border: "none",
+      background: "#444b55",
+      color: "#fff",
+      borderRadius: "7px",
+      padding: "6px 12px",
+      fontSize: "14px",
+      fontWeight: 700,
+      cursor: "pointer"
+    };
+    const curD = dates[dvIdx] || today;
+    const cd = new Date(curD + "T00:00:00");
+    const zoomTo = z => {
+      const keep = dvIdx;
+      setDvZoom(z);
+      setTimeout(() => dvGoTo_(keep, false), 40);
+    };
+    const node = /*#__PURE__*/React.createElement("div", {
+      style: {
+        position: "fixed",
+        inset: 0,
+        zIndex: 400,
+        background: "#525861",
+        display: "flex",
+        flexDirection: "column"
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        background: "#2b2f36",
+        color: "#fff",
+        display: "flex",
+        alignItems: "center",
+        gap: "6px",
+        padding: "8px 12px",
+        flexWrap: "wrap"
+      }
+    }, /*#__PURE__*/React.createElement("span", {
+      style: {
+        fontSize: "16px",
+        fontWeight: 800
+      }
+    }, "🗂️ 모아보기"), /*#__PURE__*/React.createElement("span", {
+      style: {
+        fontSize: "12px",
+        color: "#bbb"
+      }
+    }, `${Number(docView.from.slice(5, 7))}/${Number(docView.from.slice(8))} ~ ${Number(docView.to.slice(5, 7))}/${Number(docView.to.slice(8))} · 읽기 전용`), /*#__PURE__*/React.createElement("span", {
+      style: {
+        marginLeft: "auto",
+        display: "flex",
+        alignItems: "center",
+        gap: "4px"
+      }
+    }, /*#__PURE__*/React.createElement("button", {
+      style: barBtn,
+      onClick: () => zoomTo(Math.max(0.4, Math.round((dvZoom - 0.1) * 10) / 10))
+    }, "－"), /*#__PURE__*/React.createElement("span", {
+      style: {
+        minWidth: "48px",
+        textAlign: "center",
+        fontSize: "14px"
+      }
+    }, Math.round(scale * 100), "%"), /*#__PURE__*/React.createElement("button", {
+      style: barBtn,
+      onClick: () => zoomTo(Math.min(2.5, Math.round((dvZoom + 0.1) * 10) / 10))
+    }, "＋"), /*#__PURE__*/React.createElement("button", {
+      style: barBtn,
+      onClick: () => zoomTo(1)
+    }, "↔ 폭맞춤"), /*#__PURE__*/React.createElement("button", {
+      style: {
+        ...barBtn,
+        background: "transparent",
+        fontSize: "20px",
+        padding: "4px 8px"
+      },
+      onClick: () => setDocView(null),
+      "aria-label": "닫기"
+    }, "✕"))), /*#__PURE__*/React.createElement("div", {
+      style: {
+        background: "#3a3f47",
+        color: "#fff",
+        display: "flex",
+        alignItems: "center",
+        gap: "6px",
+        padding: "6px 12px"
+      }
+    }, /*#__PURE__*/React.createElement("button", {
+      style: barBtn,
+      onClick: () => dvGoTo_(dvIdx - 1, true)
+    }, "◀ 전날"), /*#__PURE__*/React.createElement("div", {
+      style: {
+        flex: 1,
+        textAlign: "center",
+        fontSize: "15px",
+        fontWeight: 800
+      }
+    }, docView.loading ? "불러오는 중..." : `${cd.getMonth() + 1}월 ${cd.getDate()}일 (${WEEKDAYS[cd.getDay()]})${curD === today ? " · 오늘" : ""}`, !docView.loading && /*#__PURE__*/React.createElement("span", {
+      style: {
+        color: "#bbb",
+        fontWeight: 400,
+        fontSize: "13px",
+        marginLeft: "8px"
+      }
+    }, dvIdx + 1, " / ", dates.length)), /*#__PURE__*/React.createElement("button", {
+      style: barBtn,
+      onClick: () => dvGoTo_(dvIdx + 1, true)
+    }, "다음날 ▶")), /*#__PURE__*/React.createElement("div", {
+      ref: dvScrollRef,
+      style: {
+        flex: "1 1 auto",
+        overflow: "auto",
+        WebkitOverflowScrolling: "touch"
+      },
+      onScroll: () => {
+        const sc = dvScrollRef.current;
+        if (!sc) return;
+        const top0 = sc.getBoundingClientRect().top;
+        const line = sc.clientHeight * 0.35;
+        let k = 0;
+        dvPageEls_().forEach((el, i) => {
+          if (el.getBoundingClientRect().top - top0 <= line) k = i;
+        });
+        if (k !== dvIdx) setDvIdx(k);
+      }
+    }, docView.loading ? /*#__PURE__*/React.createElement("div", {
+      style: {
+        color: "#fff",
+        textAlign: "center",
+        padding: "60px 0",
+        fontSize: "16px"
+      }
+    }, "📄 문서를 불러오는 중이에요...") : /*#__PURE__*/React.createElement("div", {
+      style: {
+        zoom: scale,
+        padding: "14px 0 40px"
+      }
+    }, /*#__PURE__*/React.createElement("style", null, css + "[data-dvpage] .pt{display:none}"), pages.map(p => {
+      const pd = new Date(p.d + "T00:00:00");
+      const saved = fillDays[p.d] && fillDays[p.d].savedBy;
+      return /*#__PURE__*/React.createElement("div", {
+        key: p.d,
+        style: {
+          width: "210mm",
+          margin: "0 auto 18px"
+        }
+      }, /*#__PURE__*/React.createElement("div", {
+        style: {
+          color: "#fff",
+          fontSize: "13px",
+          fontWeight: 700,
+          margin: "0 0 5px 2px"
+        }
+      }, `${pd.getMonth() + 1}월 ${pd.getDate()}일 (${WEEKDAYS[pd.getDay()]})`, p.d === today ? " · 오늘" : "", " ", saved ? "✅" : "⚪ 미확인"), /*#__PURE__*/React.createElement("div", {
+        "data-dvpage": p.d,
+        style: {
+          width: "210mm",
+          height: "297mm",
+          background: "#fff",
+          overflow: "hidden",
+          boxShadow: "0 3px 12px rgba(0,0,0,0.35)",
+          outline: p.d === today ? "3px solid #7F77DD" : "none"
+        }
+      }, /*#__PURE__*/React.createElement("div", {
+        id: p.sc,
+        dangerouslySetInnerHTML: {
+          __html: p.html
+        }
+      })));
+    }))));
+    return ReactDOM.createPortal(node, document.body);
+  };
   const navBtn = (label, delta) => /*#__PURE__*/React.createElement("button", {
     style: {
       ...adminStyles.adminBtn,
@@ -12116,6 +12487,7 @@ ${hyuHtml}${chHtml}
   }, label);
   const renderDetail = () => {
     if (!selectedDate || loading && !loadedOnce) return null;
+    if (docView) return renderDocView_();
     if (isWide) {
       return renderFloatingWindow_(win, 1300, closeDetail, /*#__PURE__*/React.createElement("div", {
         style: {
@@ -12131,9 +12503,29 @@ ${hyuHtml}${chHtml}
           justifyContent: "center",
           gap: "12px",
           marginBottom: "10px",
-          flexShrink: 0
+          flexShrink: 0,
+          position: "relative"
         }
-      }, navBtn("‹", -1), /*#__PURE__*/React.createElement("div", {
+      }, /*#__PURE__*/React.createElement("div", {
+        style: {
+          position: "absolute",
+          left: 0,
+          top: "50%",
+          transform: "translateY(-50%)"
+        }
+      }, /*#__PURE__*/React.createElement("button", {
+        style: {
+          ...adminStyles.adminBtn,
+          background: "#EEEDFE",
+          color: "#3C3489",
+          border: "1px solid #AFA9EC",
+          fontSize: "14px",
+          fontWeight: 800,
+          padding: "6px 12px",
+          whiteSpace: "nowrap"
+        },
+        onClick: openDocView_
+      }, "🗂️ 모아보기")), navBtn("‹", -1), /*#__PURE__*/React.createElement("div", {
         style: {
           fontSize: "16px",
           fontWeight: 800,
@@ -12162,9 +12554,22 @@ ${hyuHtml}${chHtml}
       style: {
         display: "flex",
         justifyContent: "space-between",
+        alignItems: "center",
         marginBottom: "8px"
       }
-    }, navBtn("‹", -1), navBtn("›", 1)), /*#__PURE__*/React.createElement("div", {
+    }, navBtn("‹", -1), /*#__PURE__*/React.createElement("button", {
+      style: {
+        ...adminStyles.adminBtn,
+        background: "#EEEDFE",
+        color: "#3C3489",
+        border: "1px solid #AFA9EC",
+        fontSize: "14px",
+        fontWeight: 800,
+        padding: "6px 12px",
+        whiteSpace: "nowrap"
+      },
+      onClick: openDocView_
+      }, "🗂️ 모아보기"), navBtn("›", 1)), /*#__PURE__*/React.createElement("div", {
       style: {
         overflowX: "hidden"
       },
@@ -12507,8 +12912,7 @@ function HyuchungdangAdminPanel({
   const monthMap = {};
   activeRequests.forEach(r => {
     if (!monthMap[r.date]) monthMap[r.date] = [];
-    monthMap[r.date].push(r);
-  });
+    monthMa  });
 
   // 특정 직원의 특정 날짜 실제 교번 계산 (운용이 직접 지정할 때, 원래 교번을 자동으로 채워주기 위함)
   const codeForEmployeeOnDate = (empId, dateStr) => {
@@ -14351,3 +14755,4 @@ ReactDOM.createRoot(document.getElementById("root")).render(/*#__PURE__*/React.c
   onClose: () => window.location.reload(),
   closeLabel: "새로고침"
 }, /*#__PURE__*/React.createElement(App, null)));
+p[r.date].push(r);
