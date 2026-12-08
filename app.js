@@ -2538,6 +2538,15 @@ function sortRecordsForDisplay(records) {
   });
 }
 
+// 충당 현황 유고현황·문서 유고내역 순서 - 휴가현황과 똑같이 (보장인원 포함 → 미포함, 신청 순번). 임시·특수 근무는 맨 뒤
+function yugoOrder_(needs) {
+  return (needs || []).map((n, i) => ({
+    n,
+    i
+  })).sort((a, b) => (a.n.special ? 1 : 0) - (b.n.special ? 1 : 0) || (a.n.ord != null ? a.n.ord : 1e6) - (b.n.ord != null ? b.n.ord : 1e6) || a.i - b.i).map(x => x.n);
+}
+const HYU_HL_BG_ = "rgba(226, 75, 74, 0.11)"; // 휴충당 줄 하이라이트 (연하고 투명한 붉은색)
+
 // 휴충당 신청 목록 정렬 우선순위 - 팀 규정상 정해진 순서예요 (교번 번호 크기순이 아니에요)
 const HYUCHUNGDANG_DIA_PRIORITY = ["휴5", "휴6", "휴10", "휴11", "휴13", "휴14", "휴1", "휴2", "휴3", "휴4", "휴7", "휴8", "휴9", "휴12", "휴15"];
 function hyuchungdangPriorityIndex_(dia) {
@@ -10387,12 +10396,15 @@ function FillStatusPanel({
       if (/^휴/.test(d)) return [4, n];
       return [5, n];
     };
-    let needs = recs.map(r => {
+    let needs = recs.map((r, ri) => {
       const dia = String(changedCode[r.name] || r.dia || "").trim();
       return {
         dia,
         name: r.name,
         type: r.vacationType,
+        cap: isCapacityType(r.vacationType),
+        // 휴가현황과 같은 순서(보장인원 포함 → 미포함, 신청 순번) - 유고현황·문서 유고내역에 써요
+        ord: ri,
         noNeed: noNeed(dia) || !!r.unassigned, // 대상자 미정(시운전 등 미리 등록)은 아직 메울 자리가 아니에요
         unassigned: !!r.unassigned,
         hyuDuty: r.hyuLinkId ? r.hyuDuty || "근무 미정" : "",
@@ -11353,7 +11365,7 @@ function FillStatusPanel({
         if (n.vacancy) vacancyOf[n.name] = n;
       });
       const usedVacancy = new Set();
-      const line = (key, dia, text, extra, state) => {
+      const line = (key, dia, text, extra, state, hl) => {
         const color = state === "wait" ? "#b26a00" : state === "gray" ? "#888" : state === "ok" ? "#1b3a5c" : "#c62828";
         return /*#__PURE__*/React.createElement("div", {
           key,
@@ -11361,7 +11373,10 @@ function FillStatusPanel({
             display: "flex",
             alignItems: "center",
             gap: "8px",
-            padding: "4px 0",
+            padding: hl ? "4px 6px" : "4px 0",
+            margin: hl ? "1px -6px" : 0,
+            borderRadius: hl ? "6px" : 0,
+            background: hl ? HYU_HL_BG_ : "transparent",
             fontSize: "14px",
             color
           }
@@ -11392,8 +11407,23 @@ function FillStatusPanel({
         }, state === "wait" ? "확인 전" : state === "gray" ? "又" : state === "ok" ? "✓" : "미충당"));
       };
       const out = [];
-      day.needs.forEach((n, i) => {
+      let lastGrp = null;
+      yugoOrder_(day.needs).forEach((n, i) => {
         if (n.vacancy) return;
+        // 휴가현황처럼 보장인원 포함 / 미포함으로 나눠서 보여줘요
+        const grp = n.special ? "sp" : n.cap ? "cap" : "nocap";
+        if (grp !== lastGrp) {
+          lastGrp = grp;
+          out.push(/*#__PURE__*/React.createElement("div", {
+            key: "g" + grp,
+            style: {
+              fontSize: "11px",
+              fontWeight: 800,
+              color: grp === "cap" ? "#1caa5c" : "#888",
+              margin: out.length ? "6px 0 1px" : "0 0 1px"
+            }
+          }, grp === "cap" ? "🟢 보장인원 포함" : grp === "nocap" ? "⚪ 보장인원 미포함" : "🚆 임시·특수 근무"));
+        }
         const fr = !n.noNeed ? rowByFill[n.dia] : null;
         const vac = fr && fr.nightCarry ? vacancyOf[fr.emp.name] : null;
         let state = n.noNeed && !n.confirmed ? "wait" : n.noNeed && !n.rest ? "gray" : fr || n.rest ? "ok" : "miss";
@@ -11408,7 +11438,9 @@ function FillStatusPanel({
         }
         // 충당은 됐어도 운용 확인 전이면 "확인 전"
         if (state === "ok" && notConfirmed) state = "wait";
-        out.push(line("n" + i, n.special ? "🚆 " + n.dia : n.dia, n.special ? n.name : `${n.name} (${n.type})`, n.special ? null : extra, state));
+        // 휴충당으로 메워진 줄은 연한 붉은색으로 표시해요
+        const byHyu = fr && fr.group === "휴충당" || vac && rowByFill[vac.dia] && rowByFill[vac.dia].group === "휴충당";
+        out.push(line("n" + i, n.special ? "🚆 " + n.dia : n.dia, n.special ? n.name : `${n.name} (${n.type})`, n.special ? null : extra, state, byHyu));
       });
       // 비번 휴가 기록 없이 비게 된 교번이 있으면 맨 아래에
       day.needs.forEach((n, i) => {
@@ -11519,7 +11551,9 @@ function FillStatusPanel({
             alignItems: "center",
             flexWrap: "wrap",
             gap: "8px",
-            padding: "8px 0",
+            padding: r.group === "휴충당" ? "8px 6px" : "8px 0",
+            margin: r.group === "휴충당" ? "0 -6px" : 0,
+            background: r.group === "휴충당" ? HYU_HL_BG_ : "transparent",
             borderTop: "1px solid #eee"
           }
         }, /*#__PURE__*/React.createElement("span", {
@@ -11663,7 +11697,7 @@ function FillStatusPanel({
     const rowsAll = day.rows || [];
     const coverOf = dia => rowsAll.find(r => r.fill && r.fill === dia && day.isFill(r.fill)); // 휴충당도 충당 2 칸에 적고, 아래 휴충당 칸에도 한 번 더 적어요
     // 유고내역 - 휴가자별 충당1(전날 야간 이어서 하는 사람) / 충당2(최종으로 메운 사람)
-    const yugo = (day.needs || []).filter(n => !n.vacancy && !n.unassigned).map(n => { // 미지정 충당근무(시운전 등)는 유고가 아니라 빼요 - 필요하면 비고에
+    const yugo = yugoOrder_(day.needs).filter(n => !n.vacancy && !n.unassigned).map(n => { // 미지정 충당근무(시운전 등)는 유고가 아니라 빼요 - 필요하면 비고에
       const out = {
         name: n.special ? "" : n.name,
         type: n.special ? n.name : n.type,
@@ -11671,17 +11705,20 @@ function FillStatusPanel({
         c1n: "",
         c1d: "",
         c2n: "",
-        c2d: ""
+        c2d: "",
+        hl: false
       };
       if (n.noNeed) return out;
       const r = coverOf(n.dia);
       if (!r) return out;
+      if (r.group === "휴충당") out.hl = true;
       if (r.nightCarry) {
         out.c1n = r.emp.name;
         out.c1d = r.code || "";
         if (noNeedCode(r.code)) out.c2n = "又";else {
           const r2 = coverOf(r.code);
           if (r2) {
+            if (r2.group === "휴충당") out.hl = true;
             out.c2n = r2.emp.name;
             out.c2d = r2.label || "";
           }
@@ -11728,7 +11765,7 @@ function FillStatusPanel({
     // 모든 칸이 같은 세로줄에 맞도록 8칸 틀을 같이 써요 (구분 / 성명 / 휴가명 / DIA / 충당1 성명 / DIA / 충당2 성명 / DIA)
     const COLG = '<colgroup><col style="width:9mm"><col style="width:25mm"><col style="width:37mm"><col style="width:18mm"><col style="width:30mm"><col style="width:18mm"><col style="width:35mm"><col style="width:18mm"></colgroup>';
     const td = (v, cls, span) => `<td${cls ? ` class="${cls}"` : ""}${span ? ` colspan="${span}"` : ""}>${esc(v)}</td>`;
-    let yugoHtml = yugo.map(y => `<tr>${td(y.name)}${td(y.type)}${td(y.dia)}${td(y.c1n)}${td(y.c1d)}${td(y.c2n)}${td(y.c2d)}</tr>`).join("");
+    let yugoHtml = yugo.map(y => `<tr${y.hl ? ' class="hl"' : ""}>${td(y.name)}${td(y.type)}${td(y.dia)}${td(y.c1n)}${td(y.c1d)}${td(y.c2n)}${td(y.c2d)}</tr>`).join("");
     for (let i = yugo.length; i < yugoLines; i++) yugoHtml += "<tr>" + "<td></td>".repeat(7) + "</tr>";
     const sbHtml = standby.map(r => {
       const [f, note] = standbyText(r);
@@ -11742,7 +11779,7 @@ function FillStatusPanel({
     }
     const hyuHtml = hyuRows.length ? `<table class="t">${COLG}<tr><th class="side" rowspan="${hyuRows.length + 1}">휴<br>충<br>당</th><th>교 번</th><th colspan="2">성 명</th><th colspan="2">충당 DIA</th><th colspan="2">비 고</th></tr>` + hyuRows.map(r => {
       const n = (day.needs || []).find(x => x.dia && x.dia === r.fill);
-      return `<tr>${td(r.label)}${td(r.emp.name, "", 2)}${td(fillText(r.fill || ""), "b", 2)}${td(n ? `${n.name} ${n.vacancy ? "" : n.type + " "}자리`.replace(/\s+자리$/, " 자리") : "", "g", 2)}</tr>`;
+      return `<tr class="hl">${td(r.label)}${td(r.emp.name, "", 2)}${td(fillText(r.fill || ""), "b", 2)}${td(n ? `${n.name} ${n.vacancy ? "" : n.type + " "}자리`.replace(/\s+자리$/, " 자리") : "", "g", 2)}</tr>`;
     }).join("") + "</table>" : "";
     const chHtml = changes.length ? `<table class="t">${COLG}<tr><th class="side" rowspan="${changes.length + 1}">교<br>번<br>변<br>경</th><th colspan="4">변경 내용</th><th colspan="3">바뀐 뒤</th></tr>` + changes.map(c => {
       const what = c.type === "swap" && c.b ? `${c.a.code} ${c.a.name} ⇄ ${c.b.code} ${c.b.name}` : `${c.a.name} ${c.a.code} → ${c.to}`;
@@ -11779,6 +11816,7 @@ ${scope} .w0{width:14mm}${scope} .w1{width:20mm}
 ${scope} .b{font-weight:800}${scope} .g{color:#666}${scope} .l{text-align:left}
 ${scope} .t td.memo{text-align:left;white-space:normal;vertical-align:top;line-height:1.5;padding:1.5mm 2mm;height:auto}
 ${scope} .sm{font-size:9px;color:#444}
+${scope} .t tr.hl td{background:rgba(226,75,74,0.13)}
 ${scope} .cf{display:flex;justify-content:flex-end;margin-top:3mm}
 ${scope} .pt{text-align:right;font-size:9px;color:#777;margin-top:1.5mm}`;
     return {
@@ -12504,13 +12542,18 @@ ${scope} .pt{text-align:right;font-size:9px;color:#777;margin-top:1.5mm}`;
         fontSize: "16px"
       }
     }, "📄 문서를 불러오는 중이에요...") : /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        justifyContent: "center",
+        minWidth: "100%",
+        width: "max-content"
+      }
+    }, /*#__PURE__*/React.createElement("div", {
       ref: dvInnerRef,
       style: {
         zoom: scale,
         padding: "14px 10px 40px",
-        width: "fit-content",
-        minWidth: `calc(${(100 / scale).toFixed(3)}% - 20px)`,
-        margin: "0 auto",
+        flex: "0 0 auto",
         willChange: "transform"
       }
     }, /*#__PURE__*/React.createElement("style", null, css + "[data-dvpage] .pt{display:none}"), pages.map(p => {
@@ -12545,7 +12588,7 @@ ${scope} .pt{text-align:right;font-size:9px;color:#777;margin-top:1.5mm}`;
           __html: p.html
         }
       })));
-    }))));
+    })))));
     return ReactDOM.createPortal(node, document.body);
   };
   const navBtn = (label, delta) => /*#__PURE__*/React.createElement("button", {
