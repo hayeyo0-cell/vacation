@@ -10663,6 +10663,66 @@ function FillStatusPanel({
   };
   const isDirty = dateStr => !!(drafts[dateStr] && Object.keys(drafts[dateStr]).length);
   const anyDirty = () => Object.keys(drafts).some(isDirty);
+  // 🔗 어떤 날을 저장하면, 이미 저장돼 있는 다음 날의 "자동 줄"(전날 야간 이어서 하는 비번·대기휴무 등)도 같이 맞춰요
+  //    예) 12/9 대6이 노조로 빠지면 12/10 대6~의 "22~ 연속"이 저절로 지워져요 (교번앱에도 바로 반영)
+  const syncNextDayAuto_ = dateStr => {
+    try {
+      const nd = addDays(dateStr, 1);
+      const ns = fillDays[nd];
+      if (!ns || !ns.savedBy || !ns.rows) return;
+      const nday = buildDay(nd, true);
+      const out = r => ({
+        code: r.code || "",
+        label: r.label || "",
+        name: r.emp.name,
+        empId: r.emp.id || "",
+        fill: r.fill || "",
+        auto: true,
+        ...(r.note ? {
+          note: r.note
+        } : {}),
+        ...(r.nightCarry && r.carryFrom ? {
+          carry: r.carryFrom
+        } : {})
+      });
+      const newRows = {
+        ...ns.rows
+      };
+      let changed = false;
+      Object.keys(newRows).forEach(k => {
+        const old = newRows[k];
+        if (!old || !old.auto) return;
+        const live = nday.rows.find(x => x.key === k);
+        if (!live || !live.locked || live.fill === "又") {
+          delete newRows[k];
+          changed = true;
+        }
+      });
+      nday.rows.forEach(r => {
+        if (!r.locked || r.fill === "又") return;
+        const o = out(r);
+        if (JSON.stringify(newRows[r.key] || null) !== JSON.stringify(o)) {
+          newRows[r.key] = o;
+          changed = true;
+        }
+      });
+      if (!changed) return;
+      const ndata = {
+        ...ns,
+        rows: newRows,
+        missing: nday.missing
+      };
+      window.FillAPI.saveDay(branch, nd, ndata).then(() => {
+        sendFillPush_(branch, nd, ns.rows, newRows, fillPushAllow_);
+        setFillDays(prev => ({
+          ...prev,
+          [nd]: ndata
+        }));
+      }).catch(err => console.warn("다음 날 자동 줄 맞추기 실패:", err));
+    } catch (err) {
+      console.warn("다음 날 자동 줄 맞추기 실패:", err);
+    }
+  };
   const handleSave = dateStr => {
     if (!shiftOf(dateStr)) {
       alert("운용 조(갑·을·병)를 먼저 골라주세요.");
@@ -10727,6 +10787,7 @@ function FillStatusPanel({
         ...prev,
         [dateStr]: data
       }));
+      syncNextDayAuto_(dateStr);
       setDrafts(prev => {
         const n = {
           ...prev
