@@ -2129,7 +2129,8 @@ function App() {
         setRefreshToast(skip ? "🔄 방금 새로 불러왔어요 (1분 뒤에 다시 할 수 있어요)" : "🔄 새로 불러왔어요");
         setTimeout(() => setRefreshToast(false), skip ? 2200 : 1600);
       }
-    }), refreshToast && /*#__PURE__*/React.createElement("div", {
+    }), refreshToast && ReactDOM.createPortal( /*#__PURE__*/React.createElement("div", {
+      // PC 화면에서는 #root 바로 아래 칸들이 큰 화면 틀(세로 꽉·가운데)로 꾸며져서, 안내는 body에 따로 띄워요
       style: {
         position: "fixed",
         left: "50%",
@@ -2143,9 +2144,10 @@ function App() {
         fontWeight: 700,
         zIndex: 9999,
         boxShadow: "0 4px 14px rgba(0,0,0,0.25)",
-        pointerEvents: "none"
+        pointerEvents: "none",
+        whiteSpace: "nowrap"
       }
-    }, refreshToast));
+    }, refreshToast), document.body));
   }
   return null;
 }
