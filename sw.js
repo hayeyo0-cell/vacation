@@ -1,18 +1,19 @@
 // sw.js - 최소한의 서비스워커 (PWA 설치 조건 충족 + 기본 오프라인 지원)
 // v2: 캐시 우선 → 네트워크 우선으로 변경 (온라인일 땐 항상 최신 버전, 오프라인일 때만 캐시 사용)
-const CACHE_NAME = "vacation-app-v2";
+const CACHE_NAME = "vacation-app-v3";
 const APP_SHELL = [
   "./",
   "./index.html",
   "./app.js",
   "./manifest.json",
-  "./icon-192.png",
-  "./icon-512.png",
+  "./icon-192-v2.png",
+  "./icon-512-v2.png",
 ];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL))
+    // 파일 하나가 없어도(예: 아이콘 이름 변경) 설치가 멈추지 않게 하나씩 담아요
+    caches.open(CACHE_NAME).then((cache) => Promise.all(APP_SHELL.map((u) => cache.add(u).catch(() => null))))
   );
   self.skipWaiting();
 });
