@@ -10304,6 +10304,7 @@ function FillStatusPanel({
   const [dvFit, setDvFit] = useState(1);
   const [dvIdx, setDvIdx] = useState(0);
   const [dvPrint, setDvPrint] = useState(null); // 🖨️ 출력할 구간 { from, to }
+  const [rnOpen, setRnOpen] = useState({}); // 📝 비고 입력칸을 연 줄
   const dvScrollRef = useRef(null);
   const dvInnerRef = useRef(null);
   const dvPinchRef = useRef(null); // 두 손가락 확대·축소 중인 상태
@@ -10599,6 +10600,9 @@ function FillStatusPanel({
         const sv = saved[r.key] && saved[r.key].name === r.emp.name ? saved[r.key].fill : "대기";
         r.fill = draft[r.key] !== undefined ? draft[r.key] : sv || "대기";
       }
+      // 📝 줄마다 적는 비고 (예: "김정현과 상호협의") - 문서 출력 비고 칸에 나와요
+      const rnk = "__rn_" + r.key;
+      r.userNote = String(draft[rnk] !== undefined ? draft[rnk] : saved[r.key] && saved[r.key].name === r.emp.name && saved[r.key].userNote || "");
     });
     // 🆕 충당2 - 충당1 사람의 오늘 원래 교번(예: 14d)이 비니까, 그 교번도 채워야 할 목록에 넣어요
     // (원래 교번이 대기·대기비번·~비번·휴·S면 비는 근무가 없어서 넣지 않아요)
@@ -10704,6 +10708,7 @@ function FillStatusPanel({
       nday.rows.forEach(r => {
         if (!r.locked || r.fill === "又") return;
         const o = out(r);
+        if (newRows[r.key] && newRows[r.key].userNote) o.userNote = newRows[r.key].userNote;
         if (JSON.stringify(newRows[r.key] || null) !== JSON.stringify(o)) {
           newRows[r.key] = o;
           changed = true;
@@ -10757,6 +10762,9 @@ function FillStatusPanel({
         // 🌙 전날 야간을 이어서 하는 줄이면 어제 교번을 적어둬요 (교번앱에 "🌙21d 연속"으로 보여요)
         ...(r.nightCarry && r.carryFrom ? {
           carry: r.carryFrom
+        } : {}),
+        ...(String(r.userNote || "").trim() ? {
+          userNote: String(r.userNote).trim()
         } : {})
       };
     });
@@ -11708,7 +11716,54 @@ function FillStatusPanel({
             fontWeight: 700,
             color: "#1b3a5c"
           }
-        }, hyuMark_(r.group === "휴충당", r.emp.name)), right);
+        }, hyuMark_(r.group === "휴충당", r.emp.name)), right, r.fill !== "又" && /*#__PURE__*/React.createElement("div", {
+          style: {
+            flexBasis: "100%",
+            paddingLeft: "50px",
+            boxSizing: "border-box"
+          }
+        }, r.userNote || rnOpen[dateStr + "|" + r.key] ? /*#__PURE__*/React.createElement("input", {
+          value: r.userNote || "",
+          maxLength: 40,
+          autoFocus: !r.userNote,
+          placeholder: "비고 (예: 김정현과 상호협의)",
+          onChange: e => {
+            const v = e.target.value;
+            setDrafts(prev => ({
+              ...prev,
+              [dateStr]: {
+                ...(prev[dateStr] || {}),
+                ["__rn_" + r.key]: v
+              }
+            }));
+          },
+          style: {
+            width: "100%",
+            boxSizing: "border-box",
+            height: "32px",
+            padding: "0 10px",
+            fontSize: "13px",
+            border: "1px solid #AFA9EC",
+            borderRadius: "8px",
+            background: "#fbfaff",
+            color: "#26215C"
+          }
+        }) : /*#__PURE__*/React.createElement("button", {
+          type: "button",
+          onClick: () => setRnOpen(o => ({
+            ...o,
+            [dateStr + "|" + r.key]: true
+          })),
+          style: {
+            border: "1px dashed #ccc",
+            background: "transparent",
+            color: "#888",
+            borderRadius: "12px",
+            padding: "2px 10px",
+            fontSize: "12px",
+            cursor: "pointer"
+          }
+        }, "📝 비고 추가")));
       }));
     }), renderChanges_(dateStr, day), renderOps_(dateStr, day), renderMemo_(dateStr, day), day.count > 0 && day.undecided.length > 0 && /*#__PURE__*/React.createElement("div", {
       style: {
@@ -11920,19 +11975,20 @@ function FillStatusPanel({
       return `<tr>${T(y.name)}${T(y.type)}${T(y.dia)}${T(y.c1n)}${T(y.c1d)}${T(y.c2n)}${T(y.c2d)}</tr>`;
     }).join("");
     for (let i = yugo.length; i < yugoLines; i++) yugoHtml += "<tr>" + "<td></td>".repeat(7) + "</tr>";
+    const joinNote_ = (a, b) => [a, b].map(x => String(x || "").trim()).filter(Boolean).join(" · ");
     const sbHtml = standby.map(r => {
       const [f, note] = standbyText(r);
-      return `<tr>${td(String(r.label || "").replace(/^대/, ""))}${td(r.emp.name, "", 2)}${td(f, "b", 2)}${td(note, "g", 2)}</tr>`;
+      return `<tr>${td(String(r.label || "").replace(/^대/, ""))}${td(r.emp.name, "", 2)}${td(f, "b", 2)}${td(joinNote_(note, r.userNote), "g", 2)}</tr>`;
     }).join("") || `<tr><td colspan="7" class="g">-</td></tr>`;
     let sHtml = "";
     for (let i = 0; i < sCount; i++) {
       const r = sRows[i];
       const [f, note] = r ? standbyText(r) : ["", ""];
-      sHtml += `<tr>${i === 0 ? `<th class="side" rowspan="${sCount}">S</th>` : ""}${td(r ? String(r.label || "").replace(/^S/, "") : i + 1)}${td(r ? r.emp.name : "", "", 2)}${td(f, "b", 2)}${td(note, "g", 2)}</tr>`;
+      sHtml += `<tr>${i === 0 ? `<th class="side" rowspan="${sCount}">S</th>` : ""}${td(r ? String(r.label || "").replace(/^S/, "") : i + 1)}${td(r ? r.emp.name : "", "", 2)}${td(f, "b", 2)}${td(joinNote_(note, r && r.userNote), "g", 2)}</tr>`;
     }
     const hyuHtml = hyuRows.length ? `<table class="t">${COLG}<tr><th class="side" rowspan="${hyuRows.length + 1}">휴<br>충<br>당</th><th>교 번</th><th colspan="2">성 명</th><th colspan="2">충당 DIA</th><th colspan="2">비 고</th></tr>` + hyuRows.map(r => {
       const n = (day.needs || []).find(x => x.dia && x.dia === r.fill);
-      return `<tr>${tdm(r.label)}${tdm(r.emp.name, "", 2)}${tdm(fillText(r.fill || ""), "b", 2)}${tdm(n ? `${n.name} ${n.vacancy ? "" : n.type + " "}자리`.replace(/\s+자리$/, " 자리") : "", "g", 2)}</tr>`;
+      return `<tr>${tdm(r.label)}${tdm(r.emp.name, "", 2)}${tdm(fillText(r.fill || ""), "b", 2)}${tdm(joinNote_(n ? `${n.name} ${n.vacancy ? "" : n.type + " "}자리`.replace(/\s+자리$/, " 자리") : "", r.userNote), "g", 2)}</tr>`;
     }).join("") + "</table>" : "";
     const chHtml = changes.length ? `<table class="t">${COLG}<tr><th class="side" rowspan="${changes.length + 1}">교<br>번<br>변<br>경</th><th colspan="4">변경 내용</th><th colspan="3">바뀐 뒤</th></tr>` + changes.map(c => {
       const what = c.type === "swap" && c.b ? `${c.a.code} ${c.a.name} ⇄ ${c.b.code} ${c.b.name}` : `${c.a.name} ${c.a.code} → ${c.to}`;
