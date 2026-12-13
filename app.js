@@ -10305,6 +10305,13 @@ function FillStatusPanel({
   const [dvIdx, setDvIdx] = useState(0);
   const [dvPrint, setDvPrint] = useState(null); // 🖨️ 출력할 구간 { from, to }
   const [rnOpen, setRnOpen] = useState({}); // 📝 비고 입력칸을 연 줄
+  // 🔍 지난 충당 기록 검색 (이름·휴가명·근무명·비고) - 충당 기록은 한 달에 문서 하나라 1년치도 12번 정도만 읽어요
+  const [srOpen, setSrOpen] = useState(false);
+  const [srQ, setSrQ] = useState("");
+  const [srMonths, setSrMonths] = useState(12);
+  const [srRes, setSrRes] = useState(null);
+  const [srLoading, setSrLoading] = useState(false);
+  const srCacheRef = useRef({});
   const dvScrollRef = useRef(null);
   const dvInnerRef = useRef(null);
   const dvPinchRef = useRef(null); // 두 손가락 확대·축소 중인 상태
@@ -12941,6 +12948,257 @@ ${scope} .pt{text-align:right;font-size:9px;color:#777;margin-top:1.5mm}`;
     })))));
     return ReactDOM.createPortal(node, document.body);
   };
+  const srYmAdd_ = (ym, n) => {
+    const [y, m] = ym.split("-").map(Number);
+    const d = new Date(y, m - 1 + n, 1);
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`;
+  };
+  // 그날 충당 기록을 찾기 좋은 한 줄들로 풀어요
+  const srSegs_ = data => {
+    const out = [];
+    Object.entries(data && data.vacs || {}).forEach(([nm, v]) => out.push(`휴가 ${nm} ${v && v.type || ""}${v && v.dia ? ` (${v.dia})` : ""}`));
+    Object.values(data && data.rows || {}).forEach(r => {
+      if (!r || !r.name) return;
+      const f = String(r.fill || "");
+      const meaningful = f && !["대기", "대기확정"].includes(f) || r.note || r.userNote;
+      if (!meaningful) return;
+      out.push(`${r.label || r.code || ""} ${r.name}${f && !["대기", "대기확정"].includes(f) ? ` → ${f}` : ""}${r.note ? ` · ${r.note}` : ""}${r.userNote ? ` · 비고: ${r.userNote}` : ""}`);
+    });
+    (data && data.opsLeaves || []).forEach(o => o && out.push(`내근유고 ${o.name || ""} ${o.type || ""}`));
+    (data && data.changes || []).forEach(c => {
+      if (!c || !c.a) return;
+      out.push(c.type === "swap" && c.b ? `교번변경 ${c.a.code} ${c.a.name} ⇄ ${c.b.code} ${c.b.name}` : `교번변경 ${c.a.name} ${c.a.code} → ${c.to || ""}`);
+    });
+    if (data && data.memo) out.push(`비고: ${String(data.memo).replace(/\s+/g, " ")}`);
+    return out;
+  };
+  const runSearch_ = () => {
+    const q = srQ.trim();
+    if (!q) return;
+    const ym0 = koreaTodayStr().slice(0, 7);
+    const months = [];
+    for (let i = -(srMonths - 1); i <= 1; i++) months.push(srYmAdd_(ym0, i));
+    const need = months.filter(m => !srCacheRef.current[m]);
+    setSrLoading(true);
+    waitForFirestore().then(() => Promise.all(need.map(m => window.FillAPI.getMonth(branch, m).then(d => {
+      srCacheRef.current[m] = d || {};
+    })))).then(() => {
+      const ql = q.toLowerCase();
+      const res = [];
+      months.forEach(m => {
+        Object.entries(srCacheRef.current[m] || {}).forEach(([date, data]) => {
+          if (!data || date.slice(0, 7) !== m) return;
+          const hits = srSegs_(data).filter(t => t.toLowerCase().includes(ql));
+          if (hits.length) res.push({
+            date,
+            hits
+          });
+        });
+      });
+      res.sort((a, b) => b.date.localeCompare(a.date));
+      setSrRes(res.slice(0, 200));
+    }).catch(err => alert("검색하지 못했어요: " + (err && err.message || err))).finally(() => setSrLoading(false));
+  };
+  const srGo_ = d => {
+    if (anyDirty() && !confirm("저장하지 않은 변경이 있어요. 그날로 이동할까요?")) return;
+    setDrafts({});
+    setViewYear(parseInt(d.slice(0, 4), 10));
+    setViewMonth(parseInt(d.slice(5, 7), 10) - 1);
+    setSelectedDate(d);
+    setSrOpen(false);
+  };
+  const srMark_ = t => {
+    const q = srQ.trim().toLowerCase();
+    const i = q ? t.toLowerCase().indexOf(q) : -1;
+    if (i < 0) return t;
+    return [t.slice(0, i), /*#__PURE__*/React.createElement("mark", {
+      key: "m",
+      style: {
+        background: "#FAC775",
+        padding: "0 1px"
+      }
+    }, t.slice(i, i + q.length)), t.slice(i + q.length)];
+  };
+  const renderSearch_ = () => {
+    const chip = (n, label) => /*#__PURE__*/React.createElement("button", {
+      key: n,
+      type: "button",
+      onClick: () => setSrMonths(n),
+      style: {
+        border: srMonths === n ? "none" : "1px solid #ccc",
+        background: srMonths === n ? "#185FA5" : "#fff",
+        color: srMonths === n ? "#fff" : "#444",
+        borderRadius: "14px",
+        padding: "4px 12px",
+        fontSize: "13px",
+        fontWeight: 700,
+        cursor: "pointer"
+      }
+    }, label);
+    const node = /*#__PURE__*/React.createElement("div", {
+      style: {
+        position: "fixed",
+        inset: 0,
+        zIndex: 400,
+        background: "#fff",
+        display: "flex",
+        flexDirection: "column"
+      },
+      onClick: e => e.stopPropagation(),
+      onMouseDown: e => e.stopPropagation(),
+      onTouchStart: e => e.stopPropagation(),
+      onTouchEnd: e => e.stopPropagation()
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        background: "#1b3a5c",
+        color: "#fff",
+        display: "flex",
+        alignItems: "center",
+        padding: "10px 14px"
+      }
+    }, /*#__PURE__*/React.createElement("span", {
+      style: {
+        fontSize: "17px",
+        fontWeight: 800,
+        flex: 1
+      }
+    }, "🔍 지난 충당 기록 검색"), /*#__PURE__*/React.createElement("button", {
+      onClick: () => setSrOpen(false),
+      "aria-label": "닫기",
+      style: {
+        border: "none",
+        background: "transparent",
+        color: "#fff",
+        fontSize: "22px",
+        cursor: "pointer"
+      }
+    }, "✕")), /*#__PURE__*/React.createElement("div", {
+      style: {
+        padding: "12px 14px 6px",
+        maxWidth: "720px",
+        width: "100%",
+        margin: "0 auto",
+        boxSizing: "border-box"
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        gap: "6px"
+      }
+    }, /*#__PURE__*/React.createElement("input", {
+      value: srQ,
+      autoFocus: true,
+      placeholder: "이름·휴가명·근무명·비고 (예: 임시열차, 노조, 시운전)",
+      onChange: e => setSrQ(e.target.value),
+      onKeyDown: e => {
+        if (e.key === "Enter") runSearch_();
+      },
+      style: {
+        flex: 1,
+        minWidth: 0,
+        height: "40px",
+        fontSize: "15px",
+        padding: "0 12px",
+        border: "1.5px solid #378ADD",
+        borderRadius: "8px",
+        boxSizing: "border-box"
+      }
+    }), /*#__PURE__*/React.createElement("button", {
+      onClick: runSearch_,
+      disabled: srLoading,
+      style: {
+        border: "none",
+        background: "#185FA5",
+        color: "#fff",
+        borderRadius: "8px",
+        padding: "0 16px",
+        fontSize: "15px",
+        fontWeight: 800,
+        cursor: "pointer"
+      }
+    }, srLoading ? "찾는 중..." : "검색")), /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        alignItems: "center",
+        gap: "6px",
+        marginTop: "8px",
+        flexWrap: "wrap"
+      }
+    }, chip(3, "3개월"), chip(6, "6개월"), chip(12, "1년"), /*#__PURE__*/React.createElement("span", {
+      style: {
+        marginLeft: "auto",
+        fontSize: "12px",
+        color: "#888"
+      }
+    }, "저장된 충당 기록에서 찾아요"))), /*#__PURE__*/React.createElement("div", {
+      style: {
+        flex: "1 1 auto",
+        overflow: "auto",
+        padding: "0 14px 30px",
+        maxWidth: "720px",
+        width: "100%",
+        margin: "0 auto",
+        boxSizing: "border-box"
+      }
+    }, srRes === null ? /*#__PURE__*/React.createElement("div", {
+      style: {
+        color: "#888",
+        fontSize: "14px",
+        padding: "30px 0",
+        textAlign: "center",
+        lineHeight: 1.7
+      }
+    }, "찾고 싶은 이름·휴가명·근무명·비고를 넣고 검색을 눌러주세요.", /*#__PURE__*/React.createElement("br", null), "찾은 날을 누르면 그날 충당 현황으로 이동해요.") : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: "12px",
+        color: "#888",
+        margin: "6px 0 4px"
+      }
+    }, srRes.length ? `${srRes.length}일에서 찾았어요` : "찾은 기록이 없어요"), srRes.map(r => {
+      const dd = new Date(r.date + "T00:00:00");
+      return /*#__PURE__*/React.createElement("div", {
+        key: r.date,
+        onClick: () => srGo_(r.date),
+        style: {
+          borderTop: "1px solid #eee",
+          padding: "9px 2px",
+          cursor: "pointer"
+        }
+      }, /*#__PURE__*/React.createElement("div", {
+        style: {
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center"
+        }
+      }, /*#__PURE__*/React.createElement("b", {
+        style: {
+          fontSize: "14px",
+          color: "#1b3a5c"
+        }
+      }, `${r.date} (${WEEKDAYS[dd.getDay()]})`), /*#__PURE__*/React.createElement("span", {
+        style: {
+          fontSize: "12px",
+          color: "#185FA5",
+          fontWeight: 700
+        }
+      }, "그날로 이동 ›")), r.hits.slice(0, 4).map((t, i) => /*#__PURE__*/React.createElement("div", {
+        key: i,
+        style: {
+          fontSize: "13px",
+          color: "#444",
+          marginTop: "2px",
+          wordBreak: "keep-all"
+        }
+      }, srMark_(t))), r.hits.length > 4 && /*#__PURE__*/React.createElement("div", {
+        style: {
+          fontSize: "12px",
+          color: "#888",
+          marginTop: "2px"
+        }
+      }, "외 ", r.hits.length - 4, "건"));
+    }))));
+    return ReactDOM.createPortal(node, document.body);
+  };
   const navBtn = (label, delta) => /*#__PURE__*/React.createElement("button", {
     style: {
       ...adminStyles.adminBtn,
@@ -12954,6 +13212,7 @@ ${scope} .pt{text-align:right;font-size:9px;color:#777;margin-top:1.5mm}`;
   const renderDetail = () => {
     if (!selectedDate || loading && !loadedOnce) return null;
     if (docView) return renderDocView_();
+    if (srOpen) return renderSearch_();
     if (isWide) {
       return renderFloatingWindow_(win, 1300, closeDetail, /*#__PURE__*/React.createElement("div", {
         style: {
@@ -12977,7 +13236,9 @@ ${scope} .pt{text-align:right;font-size:9px;color:#777;margin-top:1.5mm}`;
           position: "absolute",
           left: 0,
           top: "50%",
-          transform: "translateY(-50%)"
+          transform: "translateY(-50%)",
+          display: "flex",
+          gap: "6px"
         }
       }, /*#__PURE__*/React.createElement("button", {
         style: {
@@ -12991,7 +13252,19 @@ ${scope} .pt{text-align:right;font-size:9px;color:#777;margin-top:1.5mm}`;
           whiteSpace: "nowrap"
         },
         onClick: openDocView_
-      }, "🗂️ 모아보기")), navBtn("‹", -1), /*#__PURE__*/React.createElement("div", {
+      }, "🗂️ 모아보기"), /*#__PURE__*/React.createElement("button", {
+        style: {
+          ...adminStyles.adminBtn,
+          background: "#E6F1FB",
+          color: "#0C447C",
+          border: "1px solid #85B7EB",
+          fontSize: "14px",
+          fontWeight: 800,
+          padding: "6px 12px",
+          whiteSpace: "nowrap"
+        },
+        onClick: () => setSrOpen(true)
+      }, "🔍 검색")), navBtn("‹", -1), /*#__PURE__*/React.createElement("div", {
         style: {
           fontSize: "16px",
           fontWeight: 800,
@@ -13035,7 +13308,19 @@ ${scope} .pt{text-align:right;font-size:9px;color:#777;margin-top:1.5mm}`;
         whiteSpace: "nowrap"
       },
       onClick: openDocView_
-      }, "🗂️ 모아보기"), navBtn("›", 1)), /*#__PURE__*/React.createElement("div", {
+      }, "🗂️ 모아보기"), /*#__PURE__*/React.createElement("button", {
+        style: {
+          ...adminStyles.adminBtn,
+          background: "#E6F1FB",
+          color: "#0C447C",
+          border: "1px solid #85B7EB",
+          fontSize: "14px",
+          fontWeight: 800,
+          padding: "6px 12px",
+          whiteSpace: "nowrap"
+        },
+        onClick: () => setSrOpen(true)
+      }, "🔍 검색"), navBtn("›", 1)), /*#__PURE__*/React.createElement("div", {
       style: {
         overflowX: "hidden"
       },
