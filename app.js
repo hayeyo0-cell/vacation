@@ -39,7 +39,7 @@ const TEAM_MAP = {
 // 하드코딩하면 한쪽에만 맞고 다른 쪽은 틀어져요. 절대 이 줄을 손으로 true/false로 바꾸지 마세요.
 const TEST_MODE = window.APP_STORAGE_SUFFIX === "_test";
 // 🔔 교번앱 충당 푸시 실사용 여부 - true로 바꾸면 모든 경산 직원에게 "휴가앱 알림도 허용해 주세요" 안내가 떠요
-const FILL_PUSH_PUBLIC = false;
+const FILL_PUSH_PUBLIC = true; // 2026-12-13 경산 기관사 전체 공개
 // 🧪 충당 현황 같이 시험하는 사람 (권재림 외) - 운용 화면 전환, 충당 현황, 교번앱 반영·알림을 쓸 수 있어요
 const FILL_TESTERS = ["권세환"];
 function isFillTester_(user) {
@@ -6676,7 +6676,7 @@ function MainScreen({
       setShowAdminMenu(false);
       setActingAsManager(v => !v);
     }
-  }, actingAsManager ? "🔄 기관사 화면으로 전환" : "🔄 운용 화면으로 전환"), isSuperAdmin && currentUser.branch === "경산" && window.FillAPI && /*#__PURE__*/React.createElement("button", {
+  }, actingAsManager ? "🔄 기관사 화면으로 전환" : "🔄 운용 화면으로 전환"), isSuperAdmin && currentUser.branch === "경산" && window.FillAPI && !fillConfig.published && /*#__PURE__*/React.createElement("button", {
     style: {
       ...styles.button,
       background: fillConfig.published ? "#E1F5EE" : "#f8f9fb",
