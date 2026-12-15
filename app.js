@@ -5649,7 +5649,7 @@ function MainScreen({
       padding: "0 12px"
     },
     onClick: () => openPanel(setShowHyuchungdangAdmin)
-  }, headerBtnInner_("🔁", "휴충당 현황")), isMidManager && !ghosting && canSeeFill && /*#__PURE__*/React.createElement("button", {
+  }, headerBtnInner_("🔁", "휴충당 현황")), isMidManager && !ghosting && canSeeFill && (isSuperAdmin || isMidManagerUser(currentUser, managers)) && /*#__PURE__*/React.createElement("button", {
     style: {
       ...HEADER_ICON_BTN_,
       width: "auto",
@@ -8693,14 +8693,19 @@ function LotteryApplyPanel({
     const nextInEvent = idx_ >= 0 && idx_ < dates_.length - 1 ? dates_[idx_ + 1] : null;
     const prevInEvent = idx_ > 0 ? dates_[idx_ - 1] : null;
     if (nextInEvent && isNightShiftCode(dia, currentUser.branch)) {
-      setFormState(prev => ({
-        ...prev,
-        [date]: {
-          ...prev[date],
-          linkNext: true
-        }
-      }));
-      alert(`${dia}는 야간이라 다음날(${nextInEvent})과 연계해서만 응모할 수 있어요.\n따로 당첨되면 휴가를 쓸 수 없어서예요.\n\n아래 2일차 내용을 확인하고 "2일 연계 응모"를 눌러주세요.`);
+      // 🌙 야간은 다음날 비번까지 자동으로 묶어서 연계 응모해요 (이틀 모두 당첨돼야 확정)
+      const nextType = NIGHT_COMPANION_TYPE_MAP[state.type] || state.type;
+      const nextDia = nightDiaToOffDutyDia(dia);
+      if (entryFor(event.id, nextInEvent)) {
+        alert(`${dia}는 야간이라 다음날(${nextInEvent})과 연계해서 응모돼요.\n다음날에 이미 응모한 내역이 있어서, 그 응모를 먼저 취소한 뒤 다시 응모해주세요.`);
+        return;
+      }
+      if (!confirm(`🌙 ${dia}는 야간이라 다음날 비번까지 연계해서 응모돼요.\n\n· ${date} ${dia} ${state.type}\n· ${nextInEvent} ${nextDia} ${nextType}\n\n이틀 모두 당첨돼야 확정되고, 하나만 당첨되지는 않아요.\n이대로 응모할까요?`)) return;
+      handleApplyLinked(event, date, nextInEvent, {
+        dia,
+        nextType,
+        nextDia
+      });
       return;
     }
     // 🆕 명절 마지막 날 야간도 응모 불가 - 당첨되면 명절 다음날 비번을 선점하게 돼요
@@ -8732,8 +8737,11 @@ function LotteryApplyPanel({
 
   // 야간(2일 연계) 응모 - 첫날+다음날을 하나로 묶어서 응모. 추첨 때 둘 다 당첨돼야 확정되고,
   // 하나만 당첨되는 경우는 없도록(둘 다 낙첨 처리) 관리자 패널에서 처리해요.
-  const handleApplyLinked = (event, date, nextDate) => {
-    const state = formState[date] || {};
+  const handleApplyLinked = (event, date, nextDate, ov) => {
+    const state = {
+      ...(formState[date] || {}),
+      ...(ov || {})
+    };
     if (!state.type) {
       alert("1일차 휴가 종류를 선택해주세요");
       return;
@@ -8958,80 +8966,15 @@ function LotteryApplyPanel({
       },
       disabled: saving,
       onClick: () => handleApply(event, date)
-    }, "응모")), canLinkNight && /*#__PURE__*/React.createElement("label", {
+    }, "응모")), canLinkNight && isNightShiftCode(String(st.dia !== undefined ? st.dia : codeForDate(date)).trim(), currentUser.branch) && /*#__PURE__*/React.createElement("div", {
       style: {
-        display: "flex",
-        alignItems: "center",
-        gap: "6px",
         marginTop: "8px",
         fontSize: "12px",
         color: "#7a4fd1",
-        fontWeight: 600
+        fontWeight: 600,
+        lineHeight: 1.5
       }
-    }, /*#__PURE__*/React.createElement("input", {
-      type: "checkbox",
-      checked: !!st.linkNext,
-      onChange: e => setFormState(prev => ({
-        ...prev,
-        [date]: {
-          ...prev[date],
-          linkNext: e.target.checked
-        }
-      }))
-    }), "🌙 다음날(", nextDateInfo.date, ")과 연계된 야간 신청 (이틀 모두 당첨돼야 확정, 하나만 당첨되지 않아요)"), canLinkNight && st.linkNext && /*#__PURE__*/React.createElement("div", {
-      style: {
-        display: "flex",
-        gap: "6px",
-        alignItems: "center",
-        marginTop: "8px"
-      }
-    }, /*#__PURE__*/React.createElement("select", {
-      style: {
-        ...styles.select,
-        flex: 1,
-        marginBottom: 0
-      },
-      value: st.nextType || "",
-      onChange: e => setFormState(prev => ({
-        ...prev,
-        [date]: {
-          ...prev[date],
-          nextType: e.target.value
-        }
-      }))
-    }, /*#__PURE__*/React.createElement("option", {
-      value: ""
-    }, "2일차 휴가종류"), CAPACITY_TYPES.map(t => /*#__PURE__*/React.createElement("option", {
-      key: t,
-      value: t
-    }, t))), /*#__PURE__*/React.createElement("select", {
-      style: {
-        ...styles.select,
-        flex: "0 0 90px",
-        marginBottom: 0
-      },
-      value: st.nextDia !== undefined ? st.nextDia : codeForDate(nextDateInfo.date),
-      onChange: e => setFormState(prev => ({
-        ...prev,
-        [date]: {
-          ...prev[date],
-          nextDia: e.target.value
-        }
-      }))
-    }, /*#__PURE__*/React.createElement("option", {
-      value: ""
-    }, "2일차 교번"), branchCodesForDia.map(c => /*#__PURE__*/React.createElement("option", {
-      key: c,
-      value: c
-    }, withSLabel(currentUser.branch, nextDateInfo.date, c, holidaySet)))), /*#__PURE__*/React.createElement("button", {
-      style: {
-        ...adminStyles.approveBtn,
-        flexShrink: 0,
-        background: "#7a4fd1"
-      },
-      disabled: saving,
-      onClick: () => handleApplyLinked(event, date, nextDateInfo.date)
-    }, "2일 연계 응모"))));
+    }, "🌙 야간은 다음날(", nextDateInfo.date, ") 비번(", nightDiaToOffDutyDia(String(st.dia !== undefined ? st.dia : codeForDate(date)).trim()), ")까지 자동으로 연계 응모돼요 · 이틀 모두 당첨돼야 확정")));
   }))), !loading && myEntries.some(en => pastEvents.some(e => e.id === en.eventId)) && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
     style: {
       fontSize: "13px",
