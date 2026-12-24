@@ -11814,18 +11814,7 @@ function FillStatusPanel({
         marginRight: "auto"
       },
       onClick: () => printFillDoc_(dateStr)
-    }, "🖨️ 문서 출력 (A4 · PDF 저장)"), canClearFill && fillDays[dateStr] && /*#__PURE__*/React.createElement("button", {
-      style: {
-        ...styles.button,
-        marginTop: "8px",
-        display: "block",
-        marginLeft: "auto",
-        marginRight: "auto",
-        color: "#c62828",
-        borderColor: "#f3c4c4"
-      },
-      onClick: () => handleClearDay(dateStr)
-    }, "🗑️ 이 날 충당 기록 지우기 (테스트용)")));
+    }, "🖨️ 문서 출력 (A4 · PDF 저장)")));
   };
 
   // 🖨️ 문서 출력 - 그날 충당표를 "교번운용 현황" 종이 양식처럼 A4 한 장으로 인쇄(또는 PDF 저장)해요
