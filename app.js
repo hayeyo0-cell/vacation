@@ -14977,7 +14977,9 @@ function RosterChangePanel({
       })
     }, /*#__PURE__*/React.createElement("option", {
       value: ""
-    }, "새 주인 선택"), otherPeople.length > 0 && /*#__PURE__*/React.createElement("optgroup", {
+    }, "새 주인 선택"), /*#__PURE__*/React.createElement("option", {
+      value: "__manual__"
+    }, "✏️ 이름 직접 입력 (신규·견습 등)"), otherPeople.length > 0 && /*#__PURE__*/React.createElement("optgroup", {
       label: "📥 다른 소속에서 옴"
     }, otherPeople.map(o => /*#__PURE__*/React.createElement("option", {
       key: "o" + o.name,
@@ -14991,9 +14993,7 @@ function RosterChangePanel({
       label: "기타"
     }, /*#__PURE__*/React.createElement("option", {
       value: "__blank__"
-    }, "⬜ 공란 (빈 자리)"), /*#__PURE__*/React.createElement("option", {
-      value: "__manual__"
-    }, "✏️ 이름 직접 입력 (신규 등)"))), r.pick === "__manual__" && /*#__PURE__*/React.createElement("input", {
+    }, "⬜ 공란 (빈 자리)"))), r.pick === "__manual__" && /*#__PURE__*/React.createElement("input", {
       style: {
         ...modal.input,
         marginTop: "6px"
