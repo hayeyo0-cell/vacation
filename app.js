@@ -230,6 +230,54 @@ let BASE_DATE = ""; // 달력 교번 계산용 (기준일)
 /* ------------------------------------------------------------------ */
 let ROSTER_CHANGES = [];
 let LAST_RAW_EMPLOYEES = []; // 시트에 실제로 적힌 그대로의 명단 (시트 반영 여부 확인용)
+// 🚚 다른 소속 명단 (이름만) - 소속 이동 예약에서 "새로 오는 사람" 고르기용
+let OTHER_TEAM_PEOPLE = [];
+// 소속 이동(자리 주인 바뀜) 예약인지 - 두 사람 맞바꾸기 예약과 구분해요
+function isMoveChange_(c) {
+  return !!c && c.kind === "move";
+}
+// 📥 다른 소속(또는 새로)에서 오는 사람 - 적용일 전에 미리 가입해서 적용일 이후 휴가를 신청할 수 있게 명단에 따로 넣어요
+// 승인기록이 자리 번호에 묶여 있어서, 적용일 전에는 임시 번호(inId)를 쓰고 적용일이 지나면 자리 번호로 옮겨요
+function incomingEmployees_(list, today) {
+  const t = today || koreaTodayStr();
+  const out = [];
+  ROSTER_CHANGES.forEach(c => {
+    if (!isMoveChange_(c) || !c.inId || !c.newName || c.date <= t) return;
+    if (out.some(o => o.name === c.newName && o.branch === c.branch)) return;
+    const slot = (list || []).find(e => e.id === c.slotId);
+    out.push({
+      id: c.inId,
+      name: c.newName,
+      branch: c.branch,
+      code: "",
+      baseCode: slot ? slot.baseCode : c.baseCode || "",
+      futureFrom: c.date,
+      slotId: c.slotId
+    });
+  });
+  return out;
+}
+// 소속 이동 예약으로 내가 이 소속에 들어오는 날(inFrom) / 나가는 날(outFrom) - 적용일 전에만
+function myMoveInfo_(name, branch, today) {
+  const t = today || koreaTodayStr();
+  const list = ROSTER_CHANGES.filter(c => isMoveChange_(c) && c.branch === branch && c.date > t);
+  const inC = list.find(c => c.inId && c.newName === name);
+  const outC = list.find(c => c.oldName === name && !ROSTER_CHANGES.some(x => x.groupId === c.groupId && x.newName === name));
+  return {
+    inFrom: inC ? inC.date : "",
+    outFrom: outC ? outC.date : ""
+  };
+}
+// 이미 다른 소속으로 옮겨 간 사람인지 (적용일이 지난 예약에서 새 자리 없이 나간 사람)
+function movedOutDate_(name, branch, today) {
+  const t = today || koreaTodayStr();
+  const c = ROSTER_CHANGES.find(x => isMoveChange_(x) && x.branch === branch && x.date <= t && x.oldName === name && !ROSTER_CHANGES.some(y => y.groupId === x.groupId && y.newName === name));
+  return c ? c.date : "";
+}
+function mdLabel_(dateStr) {
+  const [, m, d] = String(dateStr || "").split("-").map(Number);
+  return m && d ? `${m}월 ${d}일` : String(dateStr || "");
+}
 const LS_ROSTER_CHANGES = "roster_changes_cache";
 function rosterChangesKey_() {
   return LS_ROSTER_CHANGES + (window.APP_STORAGE_SUFFIX || "");
@@ -255,12 +303,21 @@ function setRosterChanges_(items) {
 // 예약 한 묶음(groupId)에서 "누가 어느 번호에서 어느 번호로" 옮기는지
 function rosterGroupMoves_(group) {
   return (group || []).map(c => {
+    if (!c.newName) return null; // 공란이 되는 자리
     const src = group.find(x => x.oldName === c.newName);
-    return src && src.slotId !== c.slotId ? {
+    if (src) return src.slotId !== c.slotId ? {
       name: c.newName,
       branch: c.branch,
       date: c.date,
       from: src.slotId,
+      to: c.slotId
+    } : null;
+    // 🚚 다른 소속에서 오는 사람 - 미리 가입한 임시 번호 → 자리 번호
+    return c.inId ? {
+      name: c.newName,
+      branch: c.branch,
+      date: c.date,
+      from: c.inId,
       to: c.slotId
     } : null;
   }).filter(Boolean);
@@ -396,17 +453,28 @@ function addMonthsYm_(ym, n) {
 // 이름까지 맞는 기록만 옮겨서, 두 번 실행돼도 안전해요.
 async function migrateRosterGroup_(group) {
   const moves = rosterGroupMoves_(group);
-  if (!moves.length) return [];
+  // 🚚 새 자리 없이 나가는 사람(다른 소속으로) - 그 자리의 승인기록을 지워서 새 주인이 가입할 수 있게 해요
+  const leavers = (group || []).filter(c => isMoveChange_(c) && c.oldName && !group.some(x => x.newName === c.oldName)).map(c => ({
+    name: c.oldName,
+    slot: c.slotId
+  }));
+  if (!moves.length && !leavers.length) return [];
   const branch = group[0].branch;
   const D = group[0].date;
   const owns = (m, r) => r && r.employeeId === m.from && r.name === m.name;
 
   // 1) 먼저 전부 읽어요 (서로 맞바꾸는 경우라 쓰기 전에 읽어둬야 해요)
-  const ids = [...new Set(moves.flatMap(m => [m.from, m.to]))];
+  const ids = [...new Set([...moves.flatMap(m => [m.from, m.to]), ...leavers.map(l => l.slot)])];
   const appr = {};
   await Promise.all(ids.map(id => window.ApprovalAPI.getStatus(id).then(d => {
     appr[id] = d;
   })));
+  if (!moves.length) {
+    for (const l of leavers) {
+      if (appr[l.slot] && appr[l.slot].name === l.name) await window.ApprovalAPI.reset(l.slot);
+    }
+    return [];
+  }
   const vac = await window.VacationDayAPI.getByRange(D, "9999-12-31", branch);
   // (소속+날짜 범위 조회는 색인이 필요해서, 소속 전체를 읽고 날짜는 여기서 걸러요)
   const hyu = window.HyuchungdangAPI && window.HyuchungdangAPI.listAllForBranch ? ((await window.HyuchungdangAPI.listAllForBranch(branch)) || []).filter(r => (r.date || "") >= D) : [];
@@ -429,6 +497,9 @@ async function migrateRosterGroup_(group) {
   const toDelete = new Set(targets);
   moves.forEach(m => {
     if (appr[m.from] && appr[m.from].name === m.name && !targets.has(m.from)) toDelete.add(m.from);
+  });
+  leavers.forEach(l => {
+    if (appr[l.slot] && appr[l.slot].name === l.name) toDelete.add(l.slot);
   });
   for (const id of toDelete) await window.ApprovalAPI.reset(id);
   for (const m of writes) {
@@ -603,13 +674,34 @@ function slotOwnerOnDate_(slotId, branch, sheetName, dateStr) {
 // 그 날짜 기준으로 이름을 바꿔 끼운 명단 (id·baseCode·code는 자리 기준이라 그대로)
 function employeesOnDate_(list, dateStr) {
   if (!ROSTER_CHANGES.length || !list || !list.length) return list || [];
-  return list.map(e => {
+  const out = list.map(e => {
     const owner = slotOwnerOnDate_(e.id, e.branch, e.name, dateStr);
-    return owner === e.name ? e : {
+    // 🚚 소속 이동 예약으로 그날 공란이 된 자리는 빼요
+    return owner === e.name ? e : owner ? {
       ...e,
       name: owner
-    };
+    } : null;
+  }).filter(Boolean);
+  // 🚚 시트에서 이미 빈칸으로 바꾼 자리도 적용일 전에는 예약대로 원래 주인을 살려요 (시트를 미리 바꿔도 괜찮게)
+  const seen = new Set(list.map(e => e.id));
+  const branches = new Set(list.map(e => e.branch));
+  const extra = {};
+  ROSTER_CHANGES.forEach(c => {
+    if (isMoveChange_(c) && c.baseCode && !seen.has(c.slotId) && branches.has(c.branch)) extra[c.slotId] = c;
   });
+  Object.values(extra).forEach(c => {
+    const owner = slotOwnerOnDate_(c.slotId, c.branch, "", dateStr);
+    if (!owner) return;
+    const order = GYOBUN_ORDER[REVERSE_TEAM_MAP[c.branch]] || [];
+    out.push({
+      id: c.slotId,
+      name: owner,
+      branch: c.branch,
+      code: BASE_DATE && order.length ? shiftCodeByDays_(order, c.baseCode, diffDays_(BASE_DATE, koreaTodayStr())) : "",
+      baseCode: c.baseCode
+    });
+  });
+  return out;
 }
 // 그 날짜에 이 사람이 앉아 있는 자리의 기준교번 (예약 없으면 fallback 그대로)
 function baseCodeForPersonOnDate_(list, name, branch, dateStr, fallback) {
@@ -685,6 +777,10 @@ function fetchEmployees() {
     BASE_DATE = rosterRes.baseDate || orderRes.baseDate || "";
     const today = koreaTodayStr();
     const dayOffset = BASE_DATE ? diffDays_(BASE_DATE, today) : 0;
+    OTHER_TEAM_PEOPLE = (rosterRes.rows || []).filter(r => r.team !== "ks" && r.name).map(r => ({
+      name: r.name,
+      branch: TEAM_MAP[r.team] || r.team
+    }));
     const list = rosterRes.rows.filter(r => r.team === "ks").map(r => {
       const order = orderRes[r.team] || [];
       const todayCode = shiftCodeByDays_(order, r.gyobun, dayOffset);
@@ -1207,6 +1303,8 @@ function App() {
     LAST_RAW_EMPLOYEES = rawEmployees;
     return employeesOnDate_(rawEmployees, koreaTodayStr());
   }, [rawEmployees, rosterVersion]);
+  // 🚚 가입·로그인용 명단 - 소속 이동 예약으로 들어올 사람도 미리 가입할 수 있게 같이 넣어요 (화면 계산용 명단에는 안 넣어요)
+  const authEmployees = useMemo(() => [...employees, ...incomingEmployees_(rawEmployees)], [employees, rawEmployees, rosterVersion]);
   useEffect(() => {
     const onChanged = () => setRosterVersion(v => v + 1);
     window.addEventListener("roster-changes-updated", onChanged);
@@ -1353,7 +1451,7 @@ function App() {
       waitForFirestore().then(() => Promise.all([VacFacade.deleteOlderThan(cutoff), window.HyuchungdangAPI.deleteOlderThan(cutoff), ...extra()])).then(() => localStorage.setItem(CLEANUP_KEY, String(currentYear))).catch(err => console.error("오래된 기록 정리 실패:", err));
     }
   }, []);
-  const branchEmployees = employees.filter(e => e.branch === branch && !localAuth.some(a => a.id === e.id));
+  const branchEmployees = authEmployees.filter(e => e.branch === branch && !localAuth.some(a => a.id === e.id));
 
   // 운용(중간관리자) 명단 - 교번 없음
   const branchManagerEntries = managers.filter(m => m.branch === branch).map(m => ({
@@ -1395,7 +1493,7 @@ function App() {
   const branchOrder = GYOBUN_ORDER[REVERSE_TEAM_MAP[branch]] || [];
   const templateCodes = branchOrder.filter(c => branchEmployees.some(e => e.code === c));
   // 교번틀에 없는 코드(갑/을/병/현업일근 등 중간관리자 근무형태)도 뒤에 붙여서 보여줌
-  const otherCodes = [...new Set(branchEmployees.map(e => e.code))].filter(c => !templateCodes.includes(c));
+  const otherCodes = [...new Set(branchEmployees.filter(e => !e.futureFrom).map(e => e.code))].filter(c => !templateCodes.includes(c));
   const branchCodes = [...templateCodes, ...otherCodes];
   const handleConfirmNameCode = () => {
     const emp = nameOptions.find(e => e.id === pendingNameId);
@@ -1406,7 +1504,8 @@ function App() {
 
     // 관리직(교번 없음)은 교번 확인 단계 없이 바로 진행
     // ※ 교번 검증은 테스트 버전이어도 절차상 그대로 유지해요 (TEST_MODE와 무관)
-    if (emp.code !== null) {
+    // 🚚 소속 이동으로 들어올 사람은 아직 이 소속 교번이 없어서 교번 확인 없이 관리자 승인으로 확인해요
+    if (emp.code !== null && !emp.futureFrom) {
       if (!pendingCode) {
         alert("교번을 선택해주세요");
         return;
@@ -1571,7 +1670,7 @@ function App() {
     };
     waitForFirestore().then(() => window.ApprovalAPI.getStatus(loginTarget.id)).then(data => {
       if (data && data.name === loginTarget.name) return data;
-      const seat = (employees || []).find(e => e.name === loginTarget.name && e.branch === loginTarget.branch);
+      const seat = (authEmployees || []).find(e => e.name === loginTarget.name && e.branch === loginTarget.branch);
       if (!seat || seat.id === loginTarget.id) return data;
       return window.ApprovalAPI.getStatus(seat.id).then(d2 => {
         if (d2 && d2.name === loginTarget.name) {
@@ -1595,7 +1694,7 @@ function App() {
       // 명단(직원목록)에 아직 이 사람 이름이 있는지 확인 - ID가 아니라 이름 기준이에요.
       // (자리 바꿀 때 ID는 고정, 이름을 서로 바꾸는 방식으로 운영하고 계셔서, 그 사람이
       // "진짜로 없어졌는지"는 이름으로 찾아야 정확해요)
-      const stillInRoster = (employees || []).some(e => e.name === loginTarget.name && e.branch === loginTarget.branch);
+      const stillInRoster = (authEmployees || []).some(e => e.name === loginTarget.name && e.branch === loginTarget.branch);
       // 🆕 관리자가 PIN 재설정을 확인한 상태 - 예전 PIN은 더 못 써요. 새 PIN 정하기로 보내요
       if (data && data.status === "reset" && stillInRoster) {
         alert("관리자가 PIN 재설정을 확인했어요. 새 PIN을 정해주세요.");
@@ -1672,7 +1771,7 @@ function App() {
         pinLock: null
       }).catch(() => {});
       // 🆕 여기서도 명단에 아직 있는지 확인해요 (이름 기준)
-      const stillInRoster = (employees || []).some(e => e.name === selectedEmp.name && e.branch === selectedEmp.branch);
+      const stillInRoster = (authEmployees || []).some(e => e.name === selectedEmp.name && e.branch === selectedEmp.branch);
       if (!stillInRoster) {
         setStep("notInRoster");
         return;
@@ -1870,9 +1969,14 @@ function App() {
     }, "이름 선택"), [...nameOptions].sort((a, b) => a.name.localeCompare(b.name, "ko")).map(emp => /*#__PURE__*/React.createElement("option", {
       key: emp.id,
       value: emp.id
-    }, emp.name))), selectedNameEntry && selectedIsManager && /*#__PURE__*/React.createElement("div", {
+    }, emp.futureFrom ? `${emp.name} · ${mdLabel_(emp.futureFrom)}부터 ${emp.branch}` : emp.name))), selectedNameEntry && selectedIsManager && /*#__PURE__*/React.createElement("div", {
       style: styles.subText
-    }, "관리직은 교번 확인 없이 등록돼요"), selectedNameEntry && !selectedIsManager && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+    }, "관리직은 교번 확인 없이 등록돼요"), selectedNameEntry && selectedNameEntry.futureFrom && /*#__PURE__*/React.createElement("div", {
+      style: {
+        ...styles.subText,
+        color: "#185FA5"
+      }
+    }, "🚚 ", mdLabel_(selectedNameEntry.futureFrom), "부터 ", selectedNameEntry.branch, " 소속이에요. 미리 가입해서 ", mdLabel_(selectedNameEntry.futureFrom), " 이후 휴가를 신청할 수 있어요 (관리자 승인 후 사용)"), selectedNameEntry && !selectedIsManager && !selectedNameEntry.futureFrom && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
       style: styles.fieldLabel
     }, "본인의 현재 교번"), /*#__PURE__*/React.createElement("select", {
       style: styles.select,
@@ -2018,7 +2122,18 @@ function App() {
       style: styles.screen
     }, /*#__PURE__*/React.createElement("div", {
       style: styles.title
-    }, "현재 직원명단에서 확인되지 않아요"), /*#__PURE__*/React.createElement("div", {
+    }, "현재 직원명단에서 확인되지 않아요"), (() => {
+      const who = loginTarget || selectedEmp || {};
+      const md = movedOutDate_(who.name, who.branch);
+      if (!md) return null;
+      return /*#__PURE__*/React.createElement("div", {
+        style: {
+          ...styles.subText,
+          color: "#185FA5",
+          fontWeight: 700
+        }
+      }, "🚚 ", mdLabel_(md), "부터 다른 소속으로 옮기셨어요.", /*#__PURE__*/React.createElement("br", null), "옮긴 소속 휴가앱을 이용해주세요.");
+    })(), /*#__PURE__*/React.createElement("div", {
       style: styles.subText
     }, "인사이동·퇴사 등의 사유로 명단에서 빠진 것으로 보여요.", /*#__PURE__*/React.createElement("br", null), "문의사항은 관리자에게 연락해주세요."), /*#__PURE__*/React.createElement("button", {
       style: {
@@ -3613,6 +3728,14 @@ function MainScreen({
   // 확인란 드롭다운용 - 본인 소속 운용 명단 (이름순)
   const branchManagerNames = (managers || []).filter(m => m.branch === currentUser.branch).map(m => m.name).sort((a, b) => a.localeCompare(b, "ko"));
 
+  // 🚚 소속 이동 예약 - 들어오기 전 날짜·나간 뒤 날짜는 이 앱에서 신청 못 해요
+  const myMove_ = myMoveInfo_(currentUser.name, currentUser.branch);
+  const moveBlockMsg_ = d => {
+    if (!d) return "";
+    if (myMove_.inFrom && d < myMove_.inFrom) return `${mdLabel_(myMove_.inFrom)}부터 ${currentUser.branch} 소속이에요. 그 전 휴가는 원래 소속 휴가앱에서 신청해주세요.`;
+    if (myMove_.outFrom && d >= myMove_.outFrom) return `${mdLabel_(myMove_.outFrom)}부터 다른 소속으로 옮겨요. 그날부터의 휴가는 옮겨 갈 소속 휴가앱에서 신청해주세요.`;
+    return "";
+  };
   // 특정 날짜의 본인 교번을 계산 (기준일 대비 날짜차이만큼 교번틀을 밀어서)
   const codeForDate = dateStr => {
     if (!BASE_DATE || !myOrder.length) return "";
@@ -3811,6 +3934,7 @@ function MainScreen({
   const [managerFormOtherReason, setManagerFormOtherReason] = useState(""); // "기타" 선택 시 사유
   const [managerFormUnassigned, setManagerFormUnassigned] = useState(false); // 대상자 미정으로 먼저 등록
   const [managerManualName, setManagerManualName] = useState(""); // ✏️ 이름 직접 입력 (공란 등 - 명단에 없는 이름)
+  const [managerTrainee, setManagerTrainee] = useState(false); // 🎓 견습기관사 - 보장인원·충당에서 빼요 (휴가명 앞에 "견습: ")
   const [managerSaving, setManagerSaving] = useState(false);
   // 휴충당 신청 (경산 전용) - 본인 교번이 "휴"로 시작하는 날짜에 한해, 언제든 신청 가능.
   // 상태는 "신청중"/"취소됨" 두 가지만 써요. 확정 처리는 별도의 "휴충당 신청 현황" 달력에서 운용이 처리해요.
@@ -4683,6 +4807,11 @@ function MainScreen({
     }).finally(() => setSaving(false));
   };
   const handleSubmitRegister = () => {
+    const moveMsg_ = moveBlockMsg_(selectedDate) || (offDutyNightDia && prevDateStr ? moveBlockMsg_(prevDateStr) : "");
+    if (moveMsg_) {
+      alert(moveMsg_);
+      return;
+    }
     if (offDutyNightDia) return handleSubmitOffDutyFirst();
     setSaving(true);
     // 저장 시점에 그날의 최신 데이터로 중복신청 여부와 보장인원 정원을 다시 확인해요
@@ -4847,6 +4976,7 @@ function MainScreen({
     setManagerFormOtherReason("");
     setManagerFormUnassigned(false);
     setManagerManualName("");
+    setManagerTrainee(false);
     setShowManagerForm(true);
   };
   const branchAllEmployees = employees.filter(e => e.branch === currentUser.branch);
@@ -4880,7 +5010,9 @@ function MainScreen({
     }
     // 대상자 미정은 보통 "기타" - 사유를 비워두면 고른 근무 이름(임시1·시운전 등)이 사유가 돼요
     const otherReason_ = managerFormOtherReason.trim() || (managerFormUnassigned && managerFormDia.trim() ? managerFormDia.trim() : "");
-    const finalVacationType = managerFormType === "기타" ? otherReason_ ? `기타: ${otherReason_}` : "기타" : managerFormType;
+    const baseVacationType_ = managerFormType === "기타" ? otherReason_ ? `기타: ${otherReason_}` : "기타" : managerFormType;
+    // 🎓 견습기관사 휴가는 "견습: 연차"처럼 저장해요 - 보장인원 종류가 아니게 돼서 정원에 안 잡히고, 충당 현황에서도 충당 불필요(又)
+    const finalVacationType = isManual && managerTrainee ? `견습: ${baseVacationType_}` : baseVacationType_;
 
     // ★ 대상자 미정이면 이름과 DIA 모두 미지정
     const finalName = managerFormUnassigned ? "미지정" : target.name;
@@ -6007,7 +6139,33 @@ function MainScreen({
         color: "#7a6fb0",
         marginTop: "4px"
       }
-    }, "명단에 없는 이름으로 기록해요 · 아래에서 DIA를 골라주세요 (야간이어도 비번은 자동으로 안 넣어요)")), /*#__PURE__*/React.createElement("div", {
+    }, "명단에 없는 이름으로 기록해요 · 아래에서 DIA를 골라주세요 (야간이어도 비번은 자동으로 안 넣어요)"), managerTargetId === "__manual__" && /*#__PURE__*/React.createElement("label", {
+      style: {
+        display: "flex",
+        alignItems: "center",
+        gap: "6px",
+        fontSize: "13px",
+        color: "#3C3489",
+        fontWeight: 700,
+        marginTop: "8px",
+        cursor: "pointer"
+      }
+    }, /*#__PURE__*/React.createElement("input", {
+      type: "checkbox",
+      checked: managerTrainee,
+      onChange: e => {
+        setManagerTrainee(e.target.checked);
+        // 견습은 보통 연차 등 실제 휴가 종류로 내요 - "공란"으로 채워져 있으면 첫 휴가 종류로 바꿔둬요
+        if (e.target.checked && managerFormType === "공란") setManagerFormType(CAPACITY_TYPES[0]);
+        if (e.target.checked && managerManualName === "공란") setManagerManualName("");
+      }
+    }), "🎓 견습기관사 (보장인원·충당 제외)"), managerTargetId === "__manual__" && managerTrainee && /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: "12px",
+        color: "#534AB7",
+        marginTop: "2px"
+      }
+    }, "휴가명은 실제 종류(연차 등), DIA는 사수 교번으로 골라주세요 · \"견습: 연차\"로 저장돼요")), /*#__PURE__*/React.createElement("div", {
       style: modal.formRow
     }, /*#__PURE__*/React.createElement("label", {
       style: modal.label
@@ -6605,7 +6763,15 @@ function MainScreen({
         },
         onClick: () => handleStartNoteEdit(v)
       }, v.note ? "메모수정" : "+메모")))));
-    })))), !isMidManager && !ghosting && (dayRecords.some(v => v.employeeId === currentUser.id && v.status !== "취소됨") ? /*#__PURE__*/React.createElement("div", {
+    })))), !isMidManager && !ghosting && (moveBlockMsg_(selectedDate) ? /*#__PURE__*/React.createElement("div", {
+      style: {
+        textAlign: "center",
+        color: "#185FA5",
+        fontSize: "13px",
+        padding: "10px 0",
+        lineHeight: 1.5
+      }
+    }, "🚚 ", moveBlockMsg_(selectedDate)) : dayRecords.some(v => v.employeeId === currentUser.id && v.status !== "취소됨") ? /*#__PURE__*/React.createElement("div", {
       style: {
         textAlign: "center",
         color: "#999",
@@ -10479,7 +10645,7 @@ function FillStatusPanel({
         cap: isCapacityType(r.vacationType),
         // 휴가현황과 같은 순서(보장인원 포함 → 미포함, 신청 순번) - 유고현황·문서 유고내역에 써요
         ord: ri,
-        noNeed: noNeed(dia) || !!r.unassigned, // 대상자 미정(시운전 등 미리 등록)은 아직 메울 자리가 아니에요
+        noNeed: noNeed(dia) || !!r.unassigned || String(r.vacationType || "").indexOf("견습:") === 0, // 대상자 미정(시운전 등 미리 등록)은 아직 메울 자리가 아니에요
         unassigned: !!r.unassigned,
         hyuDuty: r.hyuLinkId ? r.hyuDuty || "근무 미정" : "",
         rest: isRestDia(dia),
@@ -10506,7 +10672,8 @@ function FillStatusPanel({
         confirmed: true
       });
     });
-    const people = branchEmployees.map(e => ({
+    // 🚚 소속 이동 예약이 있으면 그날 기준 명단으로 (나간 사람은 빼고 들어온 사람은 넣어요)
+    const people = employeesOnDate_(branchEmployees, dateStr).map(e => ({
       emp: e,
       code: changedCode[e.name] || codeOn(e, dateStr)
     }));
@@ -14428,7 +14595,7 @@ function AdminPanel({
     style: modal.card
   }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
     style: modal.name
-  }, p.name), /*#__PURE__*/React.createElement("div", {
+  }, p.name, ROSTER_CHANGES.some(c => c.inId === p.id) ? " · 🚚 전입 예정" : ""), /*#__PURE__*/React.createElement("div", {
     style: modal.typeRow
   }, p.branch, " · ", p.id)), /*#__PURE__*/React.createElement("div", {
     style: {
@@ -14461,7 +14628,7 @@ function AdminPanel({
       style: modal.card
     }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
       style: modal.name
-    }, p.name), /*#__PURE__*/React.createElement("div", {
+    }, p.name, ROSTER_CHANGES.some(c => c.inId === p.id) ? " · 🚚 전입 예정" : ""), /*#__PURE__*/React.createElement("div", {
       style: modal.typeRow
     }, p.branch, " · ", p.id, atText ? " · " + atText : ""), /*#__PURE__*/React.createElement("div", {
       style: {
@@ -14509,7 +14676,7 @@ function AdminPanel({
       }
     }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
       style: modal.name
-    }, p.name), /*#__PURE__*/React.createElement("div", {
+    }, p.name, ROSTER_CHANGES.some(c => c.inId === p.id) ? " · 🚚 전입 예정" : ""), /*#__PURE__*/React.createElement("div", {
       style: modal.typeRow
     }, p.branch, " · ", p.id)), /*#__PURE__*/React.createElement("button", {
       style: adminStyles.resetBtn,
@@ -14547,6 +14714,12 @@ function RosterChangePanel({
   const [nameB, setNameB] = useState("");
   const [date, setDate] = useState(firstOfNextMonth);
   const [listTab, setListTab] = useState("pending"); // "pending" 적용 전 | "needSheet" 시트 수정 필요 | "done" 완료
+  const [mode, setMode] = useState("swap"); // "swap" 두 사람 맞바꾸기 | "move" 🚚 소속 이동(자리 주인 바뀜)
+  const [moveRows, setMoveRows] = useState([{
+    slotId: "",
+    pick: "",
+    manual: ""
+  }]);
   const supported = !!(window.SystemAPI && window.SystemAPI.getRosterChanges && window.SystemAPI.saveRosterChanges);
   const sourceList = LAST_RAW_EMPLOYEES && LAST_RAW_EMPLOYEES.length ? LAST_RAW_EMPLOYEES : employees || [];
 
@@ -14555,7 +14728,7 @@ function RosterChangePanel({
     const e = (LAST_RAW_EMPLOYEES || []).find(x => x.id === slotId);
     return e ? e.name : null;
   };
-  const groupReflected = group => group.every(c => sheetNameOf(c.slotId) === c.newName);
+  const groupReflected = group => group.every(c => (sheetNameOf(c.slotId) || "") === (c.newName || ""));
   const saveAll = next => window.SystemAPI.saveRosterChanges(next).then(() => {
     setRosterChanges_(next);
     setItems(next);
@@ -14623,6 +14796,254 @@ function RosterChangePanel({
       alert("예약했어요. 휴가앱에서는 적용일부터 새 자리 교번으로 계산돼요.\n(교번앱은 시트 이름을 바꿔야 반영돼요)");
     }).catch(err => alert(err && err.message ? err.message : String(err))).finally(() => setSaving(false));
   };
+  // ── 🚚 소속 이동(자리 주인 바뀜) 예약 ──
+  // 자리마다 적용일부터 새 주인을 정해요: 같은 소속 사람(자리 이동) · 다른 소속 사람(전입) · 직접 입력(신규 등) · 공란
+  const eveNames = new Set(eveList.map(e => e.name));
+  const otherPeople = (OTHER_TEAM_PEOPLE || []).filter(o => o.branch !== viewBranch && !eveNames.has(o.name));
+  const resolvedRows = moveRows.map(r => {
+    const slot = eveList.find(e => e.id === r.slotId) || null;
+    const newName = r.pick === "__blank__" ? "" : r.pick === "__manual__" ? String(r.manual || "").trim() : r.pick.startsWith("same:") || r.pick.startsWith("other:") ? r.pick.slice(r.pick.indexOf(":") + 1) : "";
+    const kind = r.pick === "__blank__" ? "blank" : !newName ? "" : eveNames.has(newName) ? "same" : "in";
+    return {
+      slot,
+      newName,
+      kind,
+      pick: r.pick
+    };
+  });
+  const moveErrors = (() => {
+    const errs = [];
+    const filled = resolvedRows.filter(r => r.slot || r.pick);
+    if (!filled.length) return ["바뀌는 자리를 골라주세요"];
+    filled.forEach((r, i) => {
+      if (!r.slot) errs.push(`${i + 1}번째 줄: 자리를 골라주세요`);else if (!r.pick || r.pick === "__manual__" && !r.newName) errs.push(`${r.slot.name} 자리: 새 주인을 정해주세요`);else if (r.newName && r.newName === r.slot.name) errs.push(`${r.slot.name} 자리: 지금 주인과 같아요`);
+    });
+    const slots = filled.filter(r => r.slot).map(r => r.slot.id);
+    if (new Set(slots).size !== slots.length) errs.push("같은 자리가 두 번 들어 있어요");
+    const names = filled.map(r => r.newName).filter(Boolean);
+    names.filter((n, i) => names.indexOf(n) !== i).forEach(n => errs.push(`${n}님이 두 자리에 들어 있어요`));
+    // 같은 소속 사람이 자리를 옮기면, 그 사람 원래 자리도 새 주인(또는 공란)을 정해야 해요
+    filled.filter(r => r.kind === "same").forEach(r => {
+      const own = eveList.find(e => e.name === r.newName);
+      if (own && !filled.some(x => x.slot && x.slot.id === own.id)) errs.push(`${r.newName}님 원래 자리(${codeOn(own.baseCode, date)})도 새 주인을 정해주세요 (공란 가능)`);
+    });
+    filled.forEach(r => {
+      if (r.slot && busySlot(r.slot.id)) errs.push(`${r.slot.name} 자리에는 이미 적용 전 예약이 있어요`);
+    });
+    return [...new Set(errs)];
+  })();
+  const moveLeavers = resolvedRows.filter(r => r.slot && r.pick && !resolvedRows.some(x => x.newName === r.slot.name)).map(r => r.slot.name);
+  const moveSummary = resolvedRows.filter(r => r.slot && r.pick && (r.kind === "blank" || r.newName)).map(r => {
+    const at = `${r.slot.name} 자리(${codeOn(r.slot.baseCode, date)})`;
+    if (r.kind === "blank") return `⬜ ${at} → 공란`;
+    if (r.kind === "same") {
+      const own = eveList.find(e => e.name === r.newName);
+      return `🔄 ${r.newName}: ${own ? codeOn(own.baseCode, date) : "?"} → ${codeOn(r.slot.baseCode, date)} 자리`;
+    }
+    return `📥 ${r.newName} → ${at} · 미리 가입해서 ${mdLabel_(date)} 이후 휴가 신청 가능`;
+  });
+  const setMoveRow = (i, patch) => setMoveRows(prev => prev.map((r, j) => j === i ? {
+    ...r,
+    ...patch
+  } : r));
+  const handleSaveMove = () => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return alert("적용일을 선택해주세요.");
+    if (date <= today) return alert("적용일은 내일 이후로 선택해주세요.");
+    if (moveErrors.length) return alert(moveErrors.join("\n"));
+    const rows = resolvedRows.filter(r => r.slot && r.pick);
+    setSaving(true);
+    // 나가는 사람의 적용일 이후 휴가 신청이 남아 있는지 확인해요 (관리자가 예약할 때만 한 번 읽어요)
+    const leaverCheck = moveLeavers.length && window.VacationDayAPI && window.VacationDayAPI.getByRange ? window.VacationDayAPI.getByRange(date, "9999-12-31", viewBranch).then(list => (list || []).filter(v => moveLeavers.includes(v.name) && v.status !== "취소됨")).catch(() => []) : Promise.resolve([]);
+    waitForFirestore().then(() => leaverCheck).then(left => {
+      const leftMsg = left.length ? `\n\n⚠️ ${mdLabel_(date)} 이후에 남아 있는 휴가 신청 (이 앱 기록이라 자동으로 옮겨지지 않아요):\n` + left.slice(0, 10).map(v => `· ${v.name} ${v.date} ${v.vacationType}`).join("\n") + (left.length > 10 ? `\n… 외 ${left.length - 10}건` : "") + "\n옮겨 갈 소속 앱에서 다시 신청하도록 안내해주세요." : "";
+      const msg = `${date}부터 아래처럼 바꿀까요?\n\n${moveSummary.join("\n")}${moveLeavers.length ? `\n\n📤 나가는 사람 (새 자리 없음): ${moveLeavers.join(", ")}\n  → ${mdLabel_(date)}부터 이 앱에서 신청할 수 없어요` : ""}${leftMsg}`;
+      if (!confirm(msg)) return null;
+      return window.SystemAPI.getRosterChanges().then(latest => {
+        setRosterChanges_(latest || []);
+        if (rows.some(r => busySlot(r.slot.id))) throw new Error("이미 적용 전인 예약이 있는 자리가 있어요. 기존 예약을 먼저 취소해주세요.");
+        const groupId = `rc_${Date.now()}`;
+        const meta = {
+          groupId,
+          branch: viewBranch,
+          date,
+          kind: "move",
+          createdBy: currentUser && currentUser.name || "",
+          createdAt: Date.now()
+        };
+        const entries = rows.map((r, i) => ({
+          ...meta,
+          id: `${groupId}_${i}`,
+          slotId: r.slot.id,
+          oldName: r.slot.name,
+          newName: r.newName,
+          baseCode: r.slot.baseCode || "",
+          ...(r.kind === "in" ? {
+            inId: `in-${r.slot.id}-${date}`
+          } : {})
+        }));
+        return saveAll([...(latest || []), ...entries]).then(() => {
+          setMoveRows([{
+            slotId: "",
+            pick: "",
+            manual: ""
+          }]);
+          alert(`예약했어요.\n${mdLabel_(date)}부터 새 주인으로 계산돼요. 시트는 미리 바꿔도, 나중에 바꿔도 돼요.${rows.some(r => r.kind === "in") ? "\n\n📥 새로 오는 사람은 지금 이 앱에 미리 가입할 수 있어요 (승인 관리에서 승인해주세요)." : ""}`);
+        });
+      });
+    }).catch(err => alert(err && err.message ? err.message : String(err))).finally(() => setSaving(false));
+  };
+  const renderModeTabs_ = () => /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      gap: "6px",
+      margin: "0 0 10px"
+    }
+  }, [["swap", "🔀 두 사람 맞바꾸기"], ["move", "🚚 소속 이동·자리 주인 바뀜"]].map(([k, label]) => /*#__PURE__*/React.createElement("button", {
+    key: k,
+    style: {
+      ...(mode === k ? adminStyles.tabBtnActive : adminStyles.tabBtn),
+      flex: 1
+    },
+    onClick: () => setMode(k)
+  }, label)));
+  const renderMoveForm_ = () => /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: "12px",
+      color: "#666",
+      margin: "0 0 8px",
+      lineHeight: 1.5
+    }
+  }, "자리마다 적용일부터의 새 주인을 정해요. 다른 소속에서 오는 사람은 미리 가입해서 적용일 이후 휴가를 신청할 수 있어요."), moveRows.map((r, i) => {
+    const rr = resolvedRows[i];
+    const usedSlots = new Set(moveRows.filter((_, j) => j !== i).map(x => x.slotId));
+    return /*#__PURE__*/React.createElement("div", {
+      key: i,
+      style: {
+        border: "1px solid #e3e7ee",
+        borderRadius: "10px",
+        padding: "8px",
+        marginBottom: "8px",
+        background: "#fff"
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        justifyContent: "space-between",
+        alignItems: "center",
+        fontSize: "12px",
+        color: "#888",
+        marginBottom: "4px"
+      }
+    }, /*#__PURE__*/React.createElement("span", null, "바뀌는 자리 ", i + 1), moveRows.length > 1 && /*#__PURE__*/React.createElement("span", {
+      style: {
+        color: "#c62828",
+        cursor: "pointer"
+      },
+      onClick: () => setMoveRows(prev => prev.filter((_, j) => j !== i))
+    }, "빼기")), /*#__PURE__*/React.createElement("select", {
+      style: selectStyle,
+      value: r.slotId,
+      onChange: e => setMoveRow(i, {
+        slotId: e.target.value
+      })
+    }, /*#__PURE__*/React.createElement("option", {
+      value: ""
+    }, "자리 선택 (지금 주인)"), [...eveList].sort((a, b) => a.name.localeCompare(b.name, "ko")).filter(e => !usedSlots.has(e.id)).map(e => /*#__PURE__*/React.createElement("option", {
+      key: e.id,
+      value: e.id
+    }, e.name, " 자리 (", codeOn(e.baseCode, date), ")"))), /*#__PURE__*/React.createElement("div", {
+      style: {
+        textAlign: "center",
+        color: "#888",
+        fontSize: "12px"
+      }
+    }, "↓ ", mdLabel_(date), "부터 새 주인"), /*#__PURE__*/React.createElement("select", {
+      style: selectStyle,
+      value: r.pick,
+      onChange: e => setMoveRow(i, {
+        pick: e.target.value
+      })
+    }, /*#__PURE__*/React.createElement("option", {
+      value: ""
+    }, "새 주인 선택"), otherPeople.length > 0 && /*#__PURE__*/React.createElement("optgroup", {
+      label: "📥 다른 소속에서 옴"
+    }, otherPeople.map(o => /*#__PURE__*/React.createElement("option", {
+      key: "o" + o.name,
+      value: "other:" + o.name
+    }, o.name, " (", o.branch, ")"))), /*#__PURE__*/React.createElement("optgroup", {
+      label: "🔄 같은 소속에서 자리 이동"
+    }, names.filter(n => !rr.slot || n !== rr.slot.name).map(n => /*#__PURE__*/React.createElement("option", {
+      key: "s" + n,
+      value: "same:" + n
+    }, n))), /*#__PURE__*/React.createElement("optgroup", {
+      label: "기타"
+    }, /*#__PURE__*/React.createElement("option", {
+      value: "__blank__"
+    }, "⬜ 공란 (빈 자리)"), /*#__PURE__*/React.createElement("option", {
+      value: "__manual__"
+    }, "✏️ 이름 직접 입력 (신규 등)"))), r.pick === "__manual__" && /*#__PURE__*/React.createElement("input", {
+      style: {
+        ...modal.input,
+        marginTop: "6px"
+      },
+      value: r.manual,
+      maxLength: 20,
+      placeholder: "시트에 적을 이름과 똑같이 입력",
+      onChange: e => setMoveRow(i, {
+        manual: e.target.value
+      })
+    }));
+  }), /*#__PURE__*/React.createElement("button", {
+    style: {
+      ...styles.button,
+      background: "#fff",
+      color: "#185FA5",
+      border: "1px dashed #85B7EB",
+      marginBottom: "8px"
+    },
+    onClick: () => setMoveRows(prev => [...prev, {
+      slotId: "",
+      pick: "",
+      manual: ""
+    }])
+  }, "+ 바뀌는 자리 추가"), (moveSummary.length > 0 || moveLeavers.length > 0) && /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: "13px",
+      color: "#1b3a5c",
+      background: "#eef4fb",
+      borderRadius: "10px",
+      padding: "8px 10px",
+      lineHeight: 1.7,
+      marginBottom: "8px"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontWeight: 800
+    }
+  }, date, "부터"), moveSummary.map((l, i) => /*#__PURE__*/React.createElement("div", {
+    key: i
+  }, l)), moveLeavers.length > 0 && /*#__PURE__*/React.createElement("div", {
+    style: {
+      color: "#b45309"
+    }
+  }, "📤 나감 (새 자리 없음): ", moveLeavers.join(", "), " · ", mdLabel_(date), "부터 이 앱에서 신청 불가")), moveErrors.length > 0 && resolvedRows.some(r => r.slot || r.pick) && /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: "12px",
+      color: "#c62828",
+      lineHeight: 1.6,
+      marginBottom: "8px"
+    }
+  }, moveErrors.map((e, i) => /*#__PURE__*/React.createElement("div", {
+    key: i
+  }, "· ", e))), /*#__PURE__*/React.createElement("button", {
+    style: {
+      ...styles.button,
+      marginTop: "2px",
+      opacity: saving ? 0.6 : 1
+    },
+    disabled: saving,
+    onClick: handleSaveMove
+  }, saving ? "저장 중..." : "예약 저장"));
   const handleCancel = groupId => {
     if (!confirm("이 예약을 취소할까요?")) return;
     setSaving(true);
@@ -14670,7 +15091,49 @@ function RosterChangePanel({
       alert("정리 실패: " + (err && err.message ? err.message : err));
     }).finally(() => setSaving(false));
   };
+  const renderMoveGroup_ = group => {
+    const a = group[0];
+    const migrated = group.every(c => c.migratedAt);
+    return /*#__PURE__*/React.createElement("div", {
+      key: a.groupId,
+      style: modal.card
+    }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+      style: modal.name
+    }, "🚚 소속 이동·자리 주인 바뀜 (", group.length, "자리)"), /*#__PURE__*/React.createElement("div", {
+      style: modal.typeRow
+    }, a.date, "부터"), group.map(c => /*#__PURE__*/React.createElement("div", {
+      key: c.id,
+      style: {
+        ...modal.typeRow,
+        color: listTab === "needSheet" && (sheetNameOf(c.slotId) || "") !== (c.newName || "") ? "#e08a20" : modal.typeRow.color
+      }
+    }, c.baseCode ? `${codeOn(c.baseCode, a.date)} ` : "", c.oldName || "공란", " → ", c.newName || "공란", c.inId ? " 📥" : "")), a.date <= today && /*#__PURE__*/React.createElement("div", {
+      style: {
+        ...modal.typeRow,
+        fontWeight: 700,
+        color: migrated ? "#0F6E56" : "#c2410c"
+      }
+    }, migrated ? "✅ 직원번호 정리 완료" : "⏳ 직원번호 정리 전")), /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        flexDirection: "column",
+        gap: "6px"
+      }
+    }, a.date <= today && !migrated && /*#__PURE__*/React.createElement("button", {
+      style: {
+        ...adminStyles.rejectBtn,
+        background: "#185FA5"
+      },
+      disabled: saving,
+      onClick: handleMigrateNow
+    }, "지금 정리"), /*#__PURE__*/React.createElement("button", {
+      style: adminStyles.rejectBtn,
+      disabled: saving,
+      onClick: () => handleCancel(a.groupId)
+    }, "취소")));
+  };
   const renderGroup = group => {
+    if (isMoveChange_(group[0])) return renderMoveGroup_(group);
     const a = group.find(c => c.id.endsWith("_a")) || group[0];
     const sa = group.find(c => c.id.endsWith("_a"));
     const sb = group.find(c => c.id.endsWith("_b"));
@@ -14758,7 +15221,7 @@ function RosterChangePanel({
     value: date,
     min: shiftDateStr_(today, 1),
     onChange: e => setDate(e.target.value)
-  }), /*#__PURE__*/React.createElement("label", {
+  }), renderModeTabs_(), mode === "swap" && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("label", {
     style: styles.fieldLabel
   }, "바꿀 두 사람"), /*#__PURE__*/React.createElement("select", {
     style: selectStyle,
@@ -14799,7 +15262,7 @@ function RosterChangePanel({
     },
     disabled: saving,
     onClick: handleSave
-  }, saving ? "저장 중..." : "예약 저장")), loading && /*#__PURE__*/React.createElement("div", {
+  }, saving ? "저장 중..." : "예약 저장")), mode === "move" && renderMoveForm_()), loading && /*#__PURE__*/React.createElement("div", {
     style: {
       textAlign: "center",
       color: "#aaa",
