@@ -11583,7 +11583,7 @@ function FillStatusPanel({
         if (state === "ok" && notConfirmed) state = "wait";
         // 휴충당으로 메워진 줄은 연한 붉은색으로 표시해요
         const byHyu = fr && fr.group === "휴충당" || vac && rowByFill[vac.dia] && rowByFill[vac.dia].group === "휴충당";
-        out.push(line("n" + i, n.special ? "🚆 " + n.dia : n.dia, n.special ? n.name : `${n.name} (${n.type})`, n.special ? null : extra, state, byHyu));
+        out.push(line("n" + i, n.special ? "🚆 " + n.dia : n.dia, n.special || n.name === n.type ? n.name : `${n.name} (${n.type})`, n.special ? null : extra, state, byHyu));
       });
       // 비번 휴가 기록 없이 비게 된 교번이 있으면 맨 아래에
       day.needs.forEach((n, i) => {
