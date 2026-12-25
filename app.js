@@ -3810,6 +3810,7 @@ function MainScreen({
   const [managerFormNote, setManagerFormNote] = useState("");
   const [managerFormOtherReason, setManagerFormOtherReason] = useState(""); // "기타" 선택 시 사유
   const [managerFormUnassigned, setManagerFormUnassigned] = useState(false); // 대상자 미정으로 먼저 등록
+  const [managerManualName, setManagerManualName] = useState(""); // ✏️ 이름 직접 입력 (공란 등 - 명단에 없는 이름)
   const [managerSaving, setManagerSaving] = useState(false);
   // 휴충당 신청 (경산 전용) - 본인 교번이 "휴"로 시작하는 날짜에 한해, 언제든 신청 가능.
   // 상태는 "신청중"/"취소됨" 두 가지만 써요. 확정 처리는 별도의 "휴충당 신청 현황" 달력에서 운용이 처리해요.
@@ -4845,11 +4846,21 @@ function MainScreen({
     setManagerFormNote("");
     setManagerFormOtherReason("");
     setManagerFormUnassigned(false);
+    setManagerManualName("");
     setShowManagerForm(true);
   };
   const branchAllEmployees = employees.filter(e => e.branch === currentUser.branch);
   const handleSubmitManagerRecord = checked => {
-    const target = branchAllEmployees.find(e => e.id === managerTargetId);
+    // ✏️ 이름 직접 입력(공란 등) - 명단에 없는 이름이라 직원 번호 없이 이름만 저장해요
+    const isManual = !managerFormUnassigned && managerTargetId === "__manual__";
+    if (isManual && !managerManualName.trim()) {
+      alert("이름을 입력해주세요 (예: 공란)");
+      return;
+    }
+    const target = isManual ? {
+      id: "",
+      name: managerManualName.trim()
+    } : branchAllEmployees.find(e => e.id === managerTargetId);
 
     // 대상자를 지정하는 경우에만 대상자 선택 확인
     if (!managerFormUnassigned && !target) {
@@ -4884,7 +4895,12 @@ function MainScreen({
         setManagerSaving(false);
         const active = (dayRecs || []).filter(v => v.branch === currentUser.branch && v.status !== "취소됨");
         const prevActive = (prevRecs || []).filter(v => v.branch === currentUser.branch && v.status !== "취소됨");
-        if (!managerFormUnassigned && target && active.some(v => !v.unassigned && (v.employeeId === target.id || v.name === target.name))) {
+        // 직접 입력(공란 등)은 같은 날 여러 칸이 있을 수 있어서, 이름과 DIA가 둘 다 같을 때만 막아요
+        if (isManual && active.some(v => !v.unassigned && v.name === target.name && v.dia === finalDia)) {
+          alert(`이 날짜(${selectedDate})에 ${target.name} ${finalDia} 기록이 이미 있어요. 기존 기록을 확인해주세요.`);
+          return;
+        }
+        if (!isManual && !managerFormUnassigned && target && active.some(v => !v.unassigned && (v.employeeId === target.id || v.name === target.name))) {
           alert(`${target.name}님은 이 날짜(${selectedDate})에 이미 기록이 있어요.\n같은 사람을 같은 날 두 번 기록할 수 없어요. 기존 기록을 확인해주세요.`);
           return;
         }
@@ -4904,7 +4920,7 @@ function MainScreen({
 
     // 비번(~)으로 입력하면 전날 야간도 같이 기록해요 (본인 신청과 같은 규칙, 운용은 정원 확인 없음)
     // 병가·청휴 같은 보장인원 미포함 종류는 운용이 확인 후 야간·비번을 각각 직접 입력해요 (자동 짝 입력 안 함)
-    const offNightDia = !managerFormUnassigned && isCapacityType(finalVacationType) && NIGHT_COMPANION_TYPE_MAP[finalVacationType] && prevDateStr ? offDutyDiaToNightDia_(finalDia, currentUser.branch) : null;
+    const offNightDia = !managerFormUnassigned && !isManual && isCapacityType(finalVacationType) && NIGHT_COMPANION_TYPE_MAP[finalVacationType] && prevDateStr ? offDutyDiaToNightDia_(finalDia, currentUser.branch) : null;
     if (offNightDia) {
       const branch = currentUser.branch;
       const nightDate = prevDateStr;
@@ -4987,7 +5003,7 @@ function MainScreen({
     // 대상자 미정인 경우엔 실제 DIA가 없어서 야간 판단 자체가 불가능하니 건너뛰어요.
     const companionType = NIGHT_COMPANION_TYPE_MAP[finalVacationType];
     // 병가·청휴(보장인원 미포함)는 다음날 병가비·청휴비를 자동으로 넣지 않아요 - 운용이 따로 입력
-    const shouldAddCompanion = !managerFormUnassigned && isCapacityType(finalVacationType) && companionType && nextDateStr && isNightShiftCode(finalDia, currentUser.branch);
+    const shouldAddCompanion = !managerFormUnassigned && !isManual && isCapacityType(finalVacationType) && companionType && nextDateStr && isNightShiftCode(finalDia, currentUser.branch);
     assignPriority().then(priority => {
       const newRecord = {
         name: finalName,
@@ -5957,16 +5973,41 @@ function MainScreen({
       onChange: e => {
         const empId = e.target.value;
         setManagerTargetId(empId);
+        if (empId === "__manual__") {
+          // ✏️ 직접 입력 - 보통 공란이라 이름·휴가명을 "공란"으로 채워둬요 (바꿔도 돼요). DIA는 직접 골라요
+          setManagerManualName(prev => prev || "공란");
+          setManagerFormType("공란");
+          setManagerFormDia("");
+          return;
+        }
         // 대상자를 고르면 그 사람 본인의 오늘 교번을 자동으로 채워줘요 - 운용이 매번
         // 목록에서 그 사람 교번을 따로 찾아 고를 필요 없게. 물론 그 뒤에 자유롭게 바꿀 수 있어요.
         setManagerFormDia(empId ? codeForEmployeeOnDate(empId, selectedDate) : "");
       }
     }, /*#__PURE__*/React.createElement("option", {
       value: ""
-    }, "이름 선택"), [...branchAllEmployees].sort((a, b) => a.name.localeCompare(b.name, "ko")).map(emp => /*#__PURE__*/React.createElement("option", {
+    }, "이름 선택"), /*#__PURE__*/React.createElement("option", {
+      value: "__manual__"
+    }, "✏️ 직접 입력 (공란 등)"), [...branchAllEmployees].sort((a, b) => a.name.localeCompare(b.name, "ko")).map(emp => /*#__PURE__*/React.createElement("option", {
       key: emp.id,
       value: emp.id
-    }, emp.name)))), /*#__PURE__*/React.createElement("div", {
+    }, emp.name))), managerTargetId === "__manual__" && /*#__PURE__*/React.createElement("input", {
+      type: "text",
+      style: {
+        ...modal.input,
+        marginTop: "8px"
+      },
+      value: managerManualName,
+      maxLength: 20,
+      placeholder: "이름 직접 입력 (예: 공란)",
+      onChange: e => setManagerManualName(e.target.value)
+    }), managerTargetId === "__manual__" && /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: "12px",
+        color: "#7a6fb0",
+        marginTop: "4px"
+      }
+    }, "명단에 없는 이름으로 기록해요 · 아래에서 DIA를 골라주세요 (야간이어도 비번은 자동으로 안 넣어요)")), /*#__PURE__*/React.createElement("div", {
       style: modal.formRow
     }, /*#__PURE__*/React.createElement("label", {
       style: modal.label
