@@ -4980,6 +4980,18 @@ function MainScreen({
     setShowManagerForm(true);
   };
   const branchAllEmployees = employees.filter(e => e.branch === currentUser.branch);
+  // 🚚 대신 기록 대상자 - 고른 날짜 기준 명단이에요 (소속 이동 예약으로 들어올 사람은 미리 가입 번호로 넣고, 나간 사람은 빼요)
+  const managerTargetList_ = (() => {
+    const inc = incomingEmployees_(LAST_RAW_EMPLOYEES).filter(x => x.branch === currentUser.branch);
+    return employeesOnDate_(branchAllEmployees, selectedDate || koreaTodayStr()).map(e => {
+      const i = inc.find(x => x.name === e.name);
+      return i ? {
+        ...e,
+        id: i.id,
+        futureFrom: i.futureFrom
+      } : e;
+    });
+  })();
   const handleSubmitManagerRecord = checked => {
     // ✏️ 이름 직접 입력(공란 등) - 명단에 없는 이름이라 직원 번호 없이 이름만 저장해요
     const isManual = !managerFormUnassigned && managerTargetId === "__manual__";
@@ -4990,7 +5002,7 @@ function MainScreen({
     const target = isManual ? {
       id: "",
       name: managerManualName.trim()
-    } : branchAllEmployees.find(e => e.id === managerTargetId);
+    } : managerTargetList_.find(e => e.id === managerTargetId);
 
     // 대상자를 지정하는 경우에만 대상자 선택 확인
     if (!managerFormUnassigned && !target) {
@@ -5260,7 +5272,7 @@ function MainScreen({
 
   // 선택한 직원의 그 날짜 원래(평소) 교번을 자동으로 계산 - DIA 기본값 채워주기용
   const codeForEmployeeOnDate = (empId, dateStr) => {
-    const emp = branchAllEmployees.find(e => e.id === empId);
+    const emp = branchAllEmployees.find(e => e.id === empId) || managerTargetList_.find(e => e.id === empId);
     const teamKey = REVERSE_TEAM_MAP[currentUser.branch];
     const order = GYOBUN_ORDER[teamKey] || [];
     if (!emp || !BASE_DATE || !order.length) return "";
@@ -6120,10 +6132,10 @@ function MainScreen({
       value: ""
     }, "이름 선택"), /*#__PURE__*/React.createElement("option", {
       value: "__manual__"
-    }, "✏️ 직접 입력 (공란 등)"), [...branchAllEmployees].sort((a, b) => a.name.localeCompare(b.name, "ko")).map(emp => /*#__PURE__*/React.createElement("option", {
+    }, "✏️ 직접 입력 (공란 등)"), [...managerTargetList_].sort((a, b) => a.name.localeCompare(b.name, "ko")).map(emp => /*#__PURE__*/React.createElement("option", {
       key: emp.id,
       value: emp.id
-    }, emp.name))), managerTargetId === "__manual__" && /*#__PURE__*/React.createElement("input", {
+    }, emp.name, emp.futureFrom ? ` (${mdLabel_(emp.futureFrom)} 전입)` : ""))), managerTargetId === "__manual__" && /*#__PURE__*/React.createElement("input", {
       type: "text",
       style: {
         ...modal.input,
