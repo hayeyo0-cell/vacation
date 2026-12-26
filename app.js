@@ -5467,6 +5467,16 @@ function MainScreen({
   const touchStartX = useRef(null);
   const dayTouchStartX = useRef(null); // 날짜 상세 모달 스와이프용
   const dayGridRef = useRef(null);
+  // 날짜 상세 휴가 표 - 날짜를 넘기면 항상 맨 앞(이름)부터, 표가 넓으면 손으로 밀어서 오른쪽을 봐요
+  const dayTableScrollRef = useRef(null);
+  useEffect(() => {
+    if (dayTableScrollRef.current) dayTableScrollRef.current.scrollLeft = 0;
+  }, [selectedDate]);
+  // 표가 화면보다 넓을 때는 표 위에서 미는 동작이 날짜 넘기기가 아니라 표 옆으로 밀기가 되게 해요
+  const stopIfDayTableScrolls_ = e => {
+    const el = dayTableScrollRef.current;
+    if (el && el.scrollWidth > el.clientWidth + 2) e.stopPropagation();
+  };
   const [daySlideX, setDaySlideX] = useState(0);
   const [daySlideTransition, setDaySlideTransition] = useState(false);
   const gridRef = useRef(null);
@@ -6514,9 +6524,14 @@ function MainScreen({
         padding: "20px 0"
       }
     }, "등록된 휴가가 없어요"), dayRecords.length > 0 && /*#__PURE__*/React.createElement("div", {
+      ref: dayTableScrollRef,
+      onTouchStart: stopIfDayTableScrolls_,
+      onTouchMove: stopIfDayTableScrolls_,
+      onTouchEnd: stopIfDayTableScrolls_,
       style: {
         overflowX: "auto",
-        marginBottom: "12px"
+        marginBottom: "12px",
+        WebkitOverflowScrolling: "touch"
       }
     }, /*#__PURE__*/React.createElement("table", {
       style: {
