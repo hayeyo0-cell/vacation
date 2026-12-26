@@ -274,6 +274,29 @@ function movedOutDate_(name, branch, today) {
   const c = ROSTER_CHANGES.find(x => isMoveChange_(x) && x.branch === branch && x.date <= t && x.oldName === name && !ROSTER_CHANGES.some(y => y.groupId === x.groupId && y.newName === name));
   return c ? c.date : "";
 }
+// 🔄 같은 소속 안에서 내 자리가 바뀌는 예약(맞바꾸기·소속 이동) - 그날부터 새 자리 교번이에요 (지난 30일 ~ 앞으로)
+function mySeatMove_(name, branch, today) {
+  const t = today || koreaTodayStr();
+  const from = shiftDateStr_(t, -30);
+  const cands = ROSTER_CHANGES.filter(c => c.branch === branch && c.newName === name && c.date >= from && !c.idOnly).sort((a, b) => b.date.localeCompare(a.date));
+  for (const c of cands) {
+    const src = ROSTER_CHANGES.find(x => x.groupId === c.groupId && x.oldName === name);
+    if (!src || src.slotId === c.slotId) continue;
+    const baseOf = x => x.baseCode || ((LAST_RAW_EMPLOYEES || []).find(e => e.id === x.slotId) || {}).baseCode || "";
+    return {
+      groupId: c.groupId,
+      date: c.date,
+      fromBase: baseOf(src),
+      toBase: baseOf(c)
+    };
+  }
+  return null;
+}
+// 자리 기준교번으로 그날 교번 계산
+function codeOnBase_(branch, baseCode, dateStr) {
+  const order = GYOBUN_ORDER[REVERSE_TEAM_MAP[branch]] || [];
+  return BASE_DATE && order.length && baseCode ? shiftCodeByDays_(order, baseCode, diffDays_(BASE_DATE, dateStr)) : "";
+}
 function mdLabel_(dateStr) {
   const [, m, d] = String(dateStr || "").split("-").map(Number);
   return m && d ? `${m}월 ${d}일` : String(dateStr || "");
@@ -469,13 +492,9 @@ async function migrateRosterGroup_(group) {
   await Promise.all(ids.map(id => window.ApprovalAPI.getStatus(id).then(d => {
     appr[id] = d;
   })));
-  if (!moves.length) {
-    for (const l of leavers) {
-      if (appr[l.slot] && appr[l.slot].name === l.name) await window.ApprovalAPI.reset(l.slot);
-    }
-    return [];
-  }
   const vac = await window.VacationDayAPI.getByRange(D, "9999-12-31", branch);
+  // 🚚 나가는 사람의 적용일 이후 기록 (휴가·휴충당) - 이 소속 근무가 아니니 자동으로 지워요
+  const leaverOwns = r => r && (r.date || "") >= D && leavers.some(l => r.employeeId === l.slot && r.name === l.name);
   // (소속+날짜 범위 조회는 색인이 필요해서, 소속 전체를 읽고 날짜는 여기서 걸러요)
   const hyu = window.HyuchungdangAPI && window.HyuchungdangAPI.listAllForBranch ? ((await window.HyuchungdangAPI.listAllForBranch(branch)) || []).filter(r => (r.date || "") >= D) : [];
   const lot = [];
@@ -519,11 +538,14 @@ async function migrateRosterGroup_(group) {
   });
   const rewrite = {};
   Object.entries(byDate).forEach(([date, list]) => {
-    if (!list.some(r => moves.some(m => owns(m, r)))) return;
+    if (!list.some(r => moves.some(m => owns(m, r)) || leaverOwns(r))) return;
     const entries = {};
     const keep = [];
     const moved = [];
-    list.forEach(r => (moves.some(m => owns(m, r)) ? moved : keep).push(r));
+    list.forEach(r => {
+      if (leaverOwns(r)) return; // 🚚 나간 사람 휴가는 빼고 다시 써요 (= 삭제)
+      (moves.some(m => owns(m, r)) ? moved : keep).push(r);
+    });
     keep.forEach(r => {
       const {
         id,
@@ -547,8 +569,12 @@ async function migrateRosterGroup_(group) {
   });
   if (Object.keys(rewrite).length) await window.VacationDayAPI.bulkSetDays(branch, rewrite);
 
-  // 4) 휴충당·명절 응모 - 번호만 바꿔요
+  // 4) 휴충당·명절 응모 - 번호만 바꿔요 (나간 사람의 적용일 이후 휴충당은 지워요)
   for (const r of hyu || []) {
+    if (leaverOwns(r)) {
+      await window.HyuchungdangAPI.remove(r.id);
+      continue;
+    }
     const m = moves.find(x => owns(x, r));
     if (m) await window.HyuchungdangAPI.update(r.id, {
       employeeId: m.to
@@ -3730,6 +3756,15 @@ function MainScreen({
 
   // 🚚 소속 이동 예약 - 들어오기 전 날짜·나간 뒤 날짜는 이 앱에서 신청 못 해요
   const myMove_ = myMoveInfo_(currentUser.name, currentUser.branch);
+  // 🔄 같은 소속 안에서 내 자리가 바뀌면 - 이미 신청한 휴가 교번을 확인하라고 한 번 알려줘요 (확인 누르면 안 보여요)
+  const mySeatMoveInfo_ = mySeatMove_(currentUser.name, currentUser.branch);
+  const [seatMoveSeen_, setSeatMoveSeen_] = useState(() => {
+    try {
+      return localStorage.getItem("seat_move_seen_" + currentUser.id) || "";
+    } catch (_) {
+      return "";
+    }
+  });
   const moveBlockMsg_ = d => {
     if (!d) return "";
     if (myMove_.inFrom && d < myMove_.inFrom) return `${mdLabel_(myMove_.inFrom)}부터 ${currentUser.branch} 소속이에요. 그 전 휴가는 원래 소속 휴가앱에서 신청해주세요.`;
@@ -5816,7 +5851,66 @@ function MainScreen({
       padding: "0 12px"
     },
     onClick: () => openPanel(setShowFillStatus)
-  }, headerBtnInner_("📋", "충당 현황")))), currentUser.branch === "경산" && !isMidManager && !ghosting && lotteryBanner && (() => {
+  }, headerBtnInner_("📋", "충당 현황")))), !isMidManager && !ghosting && mySeatMoveInfo_ && seatMoveSeen_ !== mySeatMoveInfo_.groupId && koreaTodayStr() <= shiftDateStr_(mySeatMoveInfo_.date, 14) && (() => {
+    const mv = mySeatMoveInfo_;
+    const fromC = codeOnBase_(currentUser.branch, mv.fromBase, mv.date);
+    const toC = codeOnBase_(currentUser.branch, mv.toBase, mv.date);
+    const future = mv.date > koreaTodayStr();
+    return /*#__PURE__*/React.createElement("div", {
+      style: {
+        margin: "10px 12px 0",
+        padding: "10px 12px",
+        borderRadius: "12px",
+        background: "#E6F1FB",
+        border: "1px solid #85B7EB",
+        color: "#0C447C",
+        fontSize: "13px",
+        fontWeight: 700,
+        lineHeight: 1.5
+      }
+    }, "🔄 ", mdLabel_(mv.date), "부터 내 자리가 바뀌", future ? "어요" : "었어요", fromC && toC ? ` (${mv.date} 기준 ${fromC} → ${toC})` : "", /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontWeight: 600,
+        fontSize: "12px",
+        marginTop: "2px"
+      }
+    }, "그날 이후로 신청해 둔 휴가는 교번이 예전 자리 기준일 수 있어요 · 내 휴가현황에서 확인해 주세요"), /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        gap: "8px",
+        marginTop: "8px"
+      }
+    }, /*#__PURE__*/React.createElement("button", {
+      style: {
+        padding: "6px 12px",
+        borderRadius: "8px",
+        border: "none",
+        background: "#185FA5",
+        color: "#fff",
+        fontWeight: 800,
+        fontSize: "13px",
+        cursor: "pointer"
+      },
+      onClick: () => openPanel(setShowMyVacations)
+    }, "내 휴가 확인"), /*#__PURE__*/React.createElement("button", {
+      style: {
+        padding: "6px 12px",
+        borderRadius: "8px",
+        border: "1px solid #85B7EB",
+        background: "#fff",
+        color: "#0C447C",
+        fontWeight: 800,
+        fontSize: "13px",
+        cursor: "pointer"
+      },
+      onClick: () => {
+        try {
+          localStorage.setItem("seat_move_seen_" + currentUser.id, mv.groupId);
+        } catch (_) {}
+        setSeatMoveSeen_(mv.groupId);
+      }
+    }, "확인")));
+  })(), currentUser.branch === "경산" && !isMidManager && !ghosting && lotteryBanner && (() => {
     // 명절 응모 배너 - 평소엔 안 보이고, 응모 기간·응모 후 명절이 끝날 때까지만 보여요
     const ev = lotteryBanner.event || {};
     const title = `${ev.year ? ev.year + " " : ""}${ev.holidayName || "명절"}`; // 폰에서 한 줄로 보이게 짧게 (예: 2027 설날)
@@ -8213,6 +8307,15 @@ function MyVacationsPanel({
   onWatchChange
 }) {
   const [list, setList] = useState([]);
+  // 🔄 같은 소속 안에서 자리가 바뀌었으면, 그날 이후 휴가 중 예전 자리 교번으로 신청된 건 알려줘요
+  const seatMv_ = mySeatMove_(currentUser.name, currentUser.branch);
+  const seatWarn_ = v => {
+    if (!seatMv_ || v.status === "취소됨" || v.date < seatMv_.date) return "";
+    const oldC = codeOnBase_(currentUser.branch, seatMv_.fromBase, v.date);
+    const newC = codeOnBase_(currentUser.branch, seatMv_.toBase, v.date);
+    if (!oldC || !newC || oldC === newC || String(v.dia || "").trim() !== oldC) return "";
+    return `⚠️ 자리가 바뀌어 이날 교번은 ${newC}예요 (신청 ${oldC})` + (v.confirmedBy || v.recordedBy ? " · 운용에 수정을 요청해 주세요" : " · 수정이나 취소해 주세요");
+  };
   // 접었다 펴는 칸 - 휴충당 신청현황 / 관심 날짜 (처음엔 접혀 있어요)
   const [showHyu, setShowHyu] = useState(false);
   const [showWatch, setShowWatch] = useState(false);
@@ -8725,7 +8828,17 @@ function MyVacationsPanel({
         alignItems: "stretch",
         ...(cancelled ? modal.cancelledCard : {})
       }
-    }, /*#__PURE__*/React.createElement("div", {
+    }, seatWarn_(v) && /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: "12px",
+        fontWeight: 700,
+        color: "#b45309",
+        background: "#FAEEDA",
+        borderRadius: "8px",
+        padding: "4px 8px",
+        marginBottom: "6px"
+      }
+    }, seatWarn_(v)), /*#__PURE__*/React.createElement("div", {
       style: {
         display: "flex",
         justifyContent: "space-between",
@@ -13979,7 +14092,9 @@ function HyuchungdangAdminPanel({
   // "+ 휴충당 지정"으로 운용이 직접 등록한 건 - 사람을 잘못 골랐거나 할 때 완전히 지울 수 있어요.
   // (신청자 본인이 낸 건 아니라서 흔적을 남길 필요 없이 그냥 삭제해요)
   const handleRemoveAssigned = r => {
-    if (!confirm(`${r.name}님으로 지정한 ${r.date} 휴충당을 완전히 삭제할까요?`)) return;
+    // 본인이 신청한 건도 (인사이동 등으로 필요 없어졌을 때) 운용·관리자가 지울 수 있어요 - 확정된 건은 먼저 "확정취소"
+    const msg = r.assignedByAdmin ? `${r.name}님으로 지정한 ${r.date} 휴충당을 완전히 삭제할까요?` : `${r.name}님이 신청한 ${r.date} 휴충당 신청을 완전히 삭제할까요?\n(인사이동 등으로 필요 없어진 신청을 정리할 때 써주세요)`;
+    if (!confirm(msg)) return;
     window.HyuchungdangAPI.remove(r.id).then(() => {
       setAllRequests(prev => prev.filter(x => x.id !== r.id));
     }).catch(err => alert("삭제 실패: " + (err && err.message ? err.message : err)));
@@ -14372,7 +14487,7 @@ function HyuchungdangAdminPanel({
       onClick: () => handleCancelByAdmin(r)
     }, "확정취소")), /*#__PURE__*/React.createElement("td", {
       style: tbl.td
-    }, r.assignedByAdmin && /*#__PURE__*/React.createElement("span", {
+    }, (r.assignedByAdmin || !r.confirmedBy) && /*#__PURE__*/React.createElement("span", {
       style: {
         color: "#999",
         textDecoration: "underline",
@@ -14867,8 +14982,8 @@ function RosterChangePanel({
     // 나가는 사람의 적용일 이후 휴가 신청이 남아 있는지 확인해요 (관리자가 예약할 때만 한 번 읽어요)
     const leaverCheck = moveLeavers.length && window.VacationDayAPI && window.VacationDayAPI.getByRange ? window.VacationDayAPI.getByRange(date, "9999-12-31", viewBranch).then(list => (list || []).filter(v => moveLeavers.includes(v.name) && v.status !== "취소됨")).catch(() => []) : Promise.resolve([]);
     waitForFirestore().then(() => leaverCheck).then(left => {
-      const leftMsg = left.length ? `\n\n⚠️ ${mdLabel_(date)} 이후에 남아 있는 휴가 신청 (이 앱 기록이라 자동으로 옮겨지지 않아요):\n` + left.slice(0, 10).map(v => `· ${v.name} ${v.date} ${v.vacationType}`).join("\n") + (left.length > 10 ? `\n… 외 ${left.length - 10}건` : "") + "\n옮겨 갈 소속 앱에서 다시 신청하도록 안내해주세요." : "";
-      const msg = `${date}부터 아래처럼 바꿀까요?\n\n${moveSummary.join("\n")}${moveLeavers.length ? `\n\n📤 나가는 사람 (새 자리 없음): ${moveLeavers.join(", ")}\n  → ${mdLabel_(date)}부터 이 앱에서 신청할 수 없어요` : ""}${leftMsg}`;
+      const leftMsg = left.length ? `\n\n⚠️ ${mdLabel_(date)} 이후에 남아 있는 휴가 신청 - 적용일이 되면 자동으로 지워져요 (휴충당 신청도 같이):\n` + left.slice(0, 10).map(v => `· ${v.name} ${v.date} ${v.vacationType}`).join("\n") + (left.length > 10 ? `\n… 외 ${left.length - 10}건` : "") + "\n옮겨 갈 소속 앱에서 다시 신청하도록 안내해주세요." : "";
+      const msg = `${date}부터 아래처럼 바꿀까요?\n\n${moveSummary.join("\n")}${moveLeavers.length ? `\n\n📤 나가는 사람 (새 자리 없음): ${moveLeavers.join(", ")}\n  → ${mdLabel_(date)}부터 이 앱에서 신청할 수 없고, 그날 이후 휴가·휴충당 신청은 자동으로 지워져요` : ""}${leftMsg}`;
       if (!confirm(msg)) return null;
       return window.SystemAPI.getRosterChanges().then(latest => {
         setRosterChanges_(latest || []);
@@ -15038,7 +15153,7 @@ function RosterChangePanel({
     style: {
       color: "#b45309"
     }
-  }, "📤 나감 (새 자리 없음): ", moveLeavers.join(", "), " · ", mdLabel_(date), "부터 이 앱에서 신청 불가")), moveErrors.length > 0 && resolvedRows.some(r => r.slot || r.pick) && /*#__PURE__*/React.createElement("div", {
+  }, "📤 나감 (새 자리 없음): ", moveLeavers.join(", "), " · ", mdLabel_(date), "부터 이 앱에서 신청 불가 · 그날 이후 휴가·휴충당 신청은 자동 삭제")), moveErrors.length > 0 && resolvedRows.some(r => r.slot || r.pick) && /*#__PURE__*/React.createElement("div", {
     style: {
       fontSize: "12px",
       color: "#c62828",
