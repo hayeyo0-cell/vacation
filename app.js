@@ -13777,6 +13777,16 @@ function HyuchungdangAdminPanel({
   // 날짜 상세 팝업 스와이프용 (휴가 상세창과 동일한 방식)
   const dayTouchStartX = useRef(null);
   const dayGridRef = useRef(null);
+  // 신청자 표 - 날짜를 넘기면 항상 맨 앞(이름)부터 보이게, 표가 넓으면 손으로 밀어서 오른쪽(삭제)을 봐요
+  const hyuTableScrollRef = useRef(null);
+  useEffect(() => {
+    if (hyuTableScrollRef.current) hyuTableScrollRef.current.scrollLeft = 0;
+  }, [selectedDate]);
+  // 표가 화면보다 넓을 때는 표 위에서 미는 동작이 날짜 넘기기가 아니라 표 옆으로 밀기가 되게 해요
+  const stopIfTableScrolls_ = e => {
+    const el = hyuTableScrollRef.current;
+    if (el && el.scrollWidth > el.clientWidth + 2) e.stopPropagation();
+  };
   const [daySlideX, setDaySlideX] = useState(0);
   const [daySlideTransition, setDaySlideTransition] = useState(false);
 
@@ -14356,9 +14366,14 @@ function HyuchungdangAdminPanel({
         padding: "16px 0"
       }
     }, "신청자가 없어요") : /*#__PURE__*/React.createElement("div", {
+      ref: hyuTableScrollRef,
+      onTouchStart: stopIfTableScrolls_,
+      onTouchMove: stopIfTableScrolls_,
+      onTouchEnd: stopIfTableScrolls_,
       style: {
         overflowX: "auto",
-        marginBottom: "12px"
+        marginBottom: "12px",
+        WebkitOverflowScrolling: "touch"
       }
     }, /*#__PURE__*/React.createElement("table", {
       style: {
