@@ -14986,6 +14986,7 @@ function RosterChangePanel({
     });
     filled.forEach(r => {
       if (r.slot && busySlot(r.slot.id)) errs.push(`${r.slot.name} 자리에는 이미 적용 전 예약이 있어요`);
+      if (r.newName && ROSTER_CHANGES.some(c => c.branch === viewBranch && c.date >= today && c.newName === r.newName && !c.migratedAt)) errs.push(`${r.newName}님은 이미 다른 적용 전 예약에 들어 있어요 · 기존 예약을 먼저 취소해주세요`);
     });
     return [...new Set(errs)];
   })();
@@ -15015,7 +15016,16 @@ function RosterChangePanel({
       const leftMsg = left.length ? `\n\n⚠️ ${mdLabel_(date)} 이후에 남아 있는 휴가 신청 - 적용일이 되면 자동으로 지워져요 (휴충당 신청도 같이):\n` + left.slice(0, 10).map(v => `· ${v.name} ${v.date} ${v.vacationType}`).join("\n") + (left.length > 10 ? `\n… 외 ${left.length - 10}건` : "") + "\n옮겨 갈 소속 앱에서 다시 신청하도록 안내해주세요." : "";
       const msg = `${date}부터 아래처럼 바꿀까요?\n\n${moveSummary.join("\n")}${moveLeavers.length ? `\n\n📤 나가는 사람 (새 자리 없음): ${moveLeavers.join(", ")}\n  → ${mdLabel_(date)}부터 이 앱에서 신청할 수 없고, 그날 이후 휴가·휴충당 신청은 자동으로 지워져요` : ""}${leftMsg}`;
       if (!confirm(msg)) return null;
-      return window.SystemAPI.getRosterChanges().then(latest => {
+      // 📥 들어오는 사람이 예전 예약으로 이미 미리 가입해 있으면 그 번호를 그대로 써요 (예약을 다시 해도 가입·휴가가 이어지게)
+      const needIn = rows.some(r => r.kind === "in");
+      const prevInIds = needIn ? Promise.all([window.ApprovalAPI.listApproved(), window.ApprovalAPI.listPending()]).then(([a, b]) => {
+        const map = {};
+        [...(a || []), ...(b || [])].forEach(d => {
+          if (d && d.id && String(d.id).indexOf("in-") === 0 && d.branch === viewBranch && d.name && !map[d.name]) map[d.name] = d.id;
+        });
+        return map;
+      }).catch(() => ({})) : Promise.resolve({});
+      return Promise.all([window.SystemAPI.getRosterChanges(), prevInIds]).then(([latest, inIdByName]) => {
         setRosterChanges_(latest || []);
         if (rows.some(r => busySlot(r.slot.id))) throw new Error("이미 적용 전인 예약이 있는 자리가 있어요. 기존 예약을 먼저 취소해주세요.");
         const groupId = `rc_${Date.now()}`;
@@ -15035,7 +15045,7 @@ function RosterChangePanel({
           newName: r.newName,
           baseCode: r.slot.baseCode || "",
           ...(r.kind === "in" ? {
-            inId: `in-${r.slot.id}-${date}`
+            inId: inIdByName[r.newName] || `in-${r.slot.id}-${date}`
           } : {})
         }));
         return saveAll([...(latest || []), ...entries]).then(() => {
