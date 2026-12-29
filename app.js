@@ -10757,9 +10757,13 @@ function FillStatusPanel({
         changedCode[c.b.name] = c.a.code;
       } else if (c.type === "set") changedCode[c.a.name] = c.to;
     });
+    // 🚆 본인이 맡은 임시·특수 근무(임시열차 등) 기록 - 휴가(유고)가 아니라 그 사람이 그 근무를 하는 거예요
+    // (예: 휴10 오정호가 휴충당으로 임시3) → 유고현황엔 "🚆 임시3 오정호 (휴10 휴충당) ✓", 휴충당 줄엔 "又" 대신 임시3
+    const isSelfTemp_ = r => !r.unassigned && !r.hyuLinkId && isSpecialFillCode_(branch, String(changedCode[r.name] || r.dia || "").trim());
     const vacByName = {};
     recs.forEach(r => {
       if (r.hyuLinkId) return; // 🔗 쉬는 날 배정(휴충당으로 연결된 기록)은 휴가자 줄 "又"로 덮지 않고 휴충당 줄 그대로 보여요
+      if (isSelfTemp_(r)) return; // 🚆 임시근무를 맡은 사람은 휴충당 줄도 "又"가 아니라 그 근무로
       vacByName[r.name] = r;
     });
     // 충당이 필요 없는 휴가 교번: 대기(대N·대N~), S교번(운휴), 미지정
@@ -10777,6 +10781,7 @@ function FillStatusPanel({
       return [5, n];
     };
     let needs = recs.map((r, ri) => {
+      if (isSelfTemp_(r)) return null; // 🚆 아래에서 임시·특수 근무로 따로 넣어요
       const dia = String(changedCode[r.name] || r.dia || "").trim();
       return {
         dia,
@@ -10795,6 +10800,38 @@ function FillStatusPanel({
       const ra = diaRank(a.dia),
         rb = diaRank(b.dia);
       return ra[0] - rb[0] || ra[1] - rb[1] || a.dia.localeCompare(b.dia);
+    });
+    needs = needs.filter(Boolean);
+    // 🚆 본인이 맡은 임시근무 → "임시·특수 근무"로 (맡은 사람 이름과 원래 교번을 같이 적어요). 문서 유고내역에는 안 넣어요
+    recs.filter(isSelfTemp_).forEach(r => {
+      const duty = String(changedCode[r.name] || r.dia || "").trim();
+      if (needs.some(n => n.special && n.dia === duty)) return;
+      const h = hyus.find(x => x.date === dateStr && x.name === r.name);
+      // 맡은 사람의 원래 교번 - 휴충당(휴N) / 대기(대N) / 그 밖
+      const emp_ = branchEmployees.find(e => e.name === r.name);
+      const ownCode_ = emp_ ? String(codeOn(emp_, dateStr) || "") : "";
+      const own = h && h.originalDia ? `${h.originalDia} 휴충당` : /^대\d+$/.test(ownCode_) ? `${ownCode_} 대기` : ownCode_;
+      // 원래 일반 근무(예: 15d)였던 사람이 임시근무를 맡으면, 그 원래 근무가 비니까 메워야 할 자리로 넣어요
+      if (ownCode_ && !noNeed(ownCode_) && !/^휴/.test(ownCode_) && !needs.some(n => !n.special && n.dia === ownCode_)) needs.push({
+        dia: ownCode_,
+        name: r.name,
+        type: `🚆${duty} 근무`,
+        cap: false,
+        ord: 1e5,
+        noNeed: false,
+        rest: false,
+        confirmed: true
+      });
+      needs.push({
+        dia: duty,
+        name: own ? `${r.name} (${own})` : r.name,
+        type: "",
+        special: true,
+        selfTemp: true,
+        noNeed: false,
+        rest: false,
+        confirmed: true
+      });
     });
     // 🚆 임시·특수 근무(시운전·임시열차 등) - 유고현황엔 "충당해야 할 근무"로 (근무 · 메모 · ✓) / 누가 맡았는지는 아래 충당 줄(휴충당·대기)에
     vacs.filter(r => r.date === dateStr && r.status !== "취소됨" && (r.unassigned ? r.dia && r.dia !== "미지정" : r.hyuLinkId && r.hyuDuty)).forEach(r => {
@@ -10869,6 +10906,11 @@ function FillStatusPanel({
         label: p.code || "-"
       });
     });
+    // 🚆 휴가장부에서 임시근무를 맡긴 사람 → 그 사람 줄(대기·S·휴충당)에 그 근무를 자동으로 채워요
+    const selfTempByName_ = {};
+    recs.filter(isSelfTemp_).forEach(r => {
+      selfTempByName_[r.name] = String(changedCode[r.name] || r.dia || "").trim();
+    });
     rows.forEach(r => {
       const v = vacByName[r.emp.name];
       const pf = prevFillByName[r.emp.name] || "";
@@ -10876,6 +10918,9 @@ function FillStatusPanel({
         r.locked = true;
         r.fill = "又";
         r.note = v.vacationType;
+      } else if (selfTempByName_[r.emp.name]) {
+        r.locked = true;
+        r.fill = selfTempByName_[r.emp.name];
       } else if (r.hyuDia) {
         r.locked = true;
         r.fill = r.hyuDia;
@@ -12181,7 +12226,7 @@ function FillStatusPanel({
     const rowsAll = day.rows || [];
     const coverOf = dia => rowsAll.find(r => r.fill && r.fill === dia && day.isFill(r.fill)); // 휴충당도 충당 2 칸에 적고, 아래 휴충당 칸에도 한 번 더 적어요
     // 유고내역 - 휴가자별 충당1(전날 야간 이어서 하는 사람) / 충당2(최종으로 메운 사람)
-    const yugo = yugoOrder_(day.needs).filter(n => !n.vacancy && !n.unassigned).map(n => { // 미지정 충당근무(시운전 등)는 유고가 아니라 빼요 - 필요하면 비고에
+    const yugo = yugoOrder_(day.needs).filter(n => !n.vacancy && !n.unassigned && !n.selfTemp).map(n => { // 미지정 충당근무(시운전 등)는 유고가 아니라 빼요 - 필요하면 비고에
       const out = {
         name: n.special ? "" : n.name,
         type: n.special ? n.name : n.type,
