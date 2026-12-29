@@ -10796,7 +10796,7 @@ function FillStatusPanel({
         rest: isRestDia(dia),
         confirmed: !!r.confirmedBy
       };
-    }).sort((a, b) => {
+    }).filter(Boolean).sort((a, b) => {
       const ra = diaRank(a.dia),
         rb = diaRank(b.dia);
       return ra[0] - rb[0] || ra[1] - rb[1] || a.dia.localeCompare(b.dia);
