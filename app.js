@@ -10822,12 +10822,20 @@ function FillStatusPanel({
         rest: false,
         confirmed: true
       });
+      // 문서 유고내역용 - 임시열차 설명(장부 미지정 기록의 메모)과 맡은 사람
+      const u_ = vacs.find(x => x.date === dateStr && x.status !== "취소됨" && x.unassigned && String(x.dia || "").trim() === duty) || r;
+      const t_ = String(u_.vacationType || "");
+      const why_ = String(u_.note || "").trim() || (t_.startsWith("기타: ") && t_.slice(4).trim() !== duty ? t_.slice(4).trim() : "");
       needs.push({
         dia: duty,
         name: own ? `${r.name} (${own})` : r.name,
         type: "",
         special: true,
         selfTemp: true,
+        who: r.name,
+        whoLabel: h && h.originalDia ? h.originalDia : ownCode_,
+        whoHyu: !!(h && h.originalDia),
+        why: why_ || "임시·특수 근무",
         noNeed: false,
         rest: false,
         confirmed: true
@@ -12227,7 +12235,18 @@ function FillStatusPanel({
     const rowsAll = day.rows || [];
     const coverOf = dia => rowsAll.find(r => r.fill && r.fill === dia && day.isFill(r.fill)); // 휴충당도 충당 2 칸에 적고, 아래 휴충당 칸에도 한 번 더 적어요
     // 유고내역 - 휴가자별 충당1(전날 야간 이어서 하는 사람) / 충당2(최종으로 메운 사람)
-    const yugo = yugoOrder_(day.needs).filter(n => !n.vacancy && !n.unassigned && !n.selfTemp).map(n => { // 미지정 충당근무(시운전 등)는 유고가 아니라 빼요 - 필요하면 비고에
+    const yugo = yugoOrder_(day.needs).filter(n => !n.vacancy && !n.unassigned).map(n => {
+      // 🚆 사람이 맡은 임시근무도 유고내역에 (충당2에 맡은 사람)
+      if (n.selfTemp) return {
+        name: "",
+        type: n.why || "임시·특수 근무",
+        dia: n.dia,
+        c1n: "",
+        c1d: "",
+        c2n: n.who || "",
+        c2d: n.whoLabel || "",
+        hl: !!n.whoHyu
+      }; // 미지정 충당근무(시운전 등)는 유고가 아니라 빼요 - 필요하면 비고에
       const out = {
         name: n.special ? "" : n.name,
         type: n.special ? n.name : n.type,
@@ -12244,6 +12263,31 @@ function FillStatusPanel({
         return out;
       }
       const r = coverOf(n.dia);
+      // 🚆 임시N~ (전날 밤 임시근무 이어서) → 전날 그 임시를 맡은 사람을 충당1에
+      if (!r && n.special && /~$/.test(n.dia)) {
+        const base = n.dia.replace(/~$/, "");
+        let pr = null;
+        try {
+          pr = (buildDay(addDays(dateStr, -1), false, true).rows || []).find(x => x && x.emp && String(x.fill || "") === base);
+        } catch (e) {}
+        if (pr) {
+          const me = rowsAll.find(x => x.emp && x.emp.name === pr.emp.name);
+          const emp_ = branchEmployees.find(e => e.name === pr.emp.name);
+          const code_ = me ? String(me.code || "") : emp_ ? String(codeOn(emp_, dateStr) || "") : "";
+          out.c1n = pr.emp.name;
+          out.c1d = code_;
+          if (pr.group === "휴충당") out.hl = true;
+          if (!code_ || noNeedCode(code_)) out.c2n = "又";else {
+            const r2 = coverOf(code_);
+            if (r2) {
+              if (r2.group === "휴충당") out.hl = true;
+              out.c2n = r2.emp.name;
+              out.c2d = r2.label || "";
+            }
+          }
+        }
+        return out;
+      }
       if (!r) return out;
       if (r.group === "휴충당") out.hl = true;
       if (r.nightCarry) {
