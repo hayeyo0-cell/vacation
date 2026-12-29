@@ -12320,7 +12320,8 @@ function FillStatusPanel({
       sHtml += `<tr>${i === 0 ? `<th class="side" rowspan="${sCount}">S</th>` : ""}${td(r ? String(r.label || "").replace(/^S/, "") : i + 1)}${td(r ? r.emp.name : "", "", 2)}${td(f, "b", 2)}${td(joinNote_(note, r && r.userNote), "g", 2)}</tr>`;
     }
     const hyuHtml = hyuRows.length ? `<table class="t">${COLG}<tr><th class="side" rowspan="${hyuRows.length + 1}">휴<br>충<br>당</th><th>교 번</th><th colspan="2">성 명</th><th colspan="2">충당 DIA</th><th colspan="2">비 고</th></tr>` + hyuRows.map(r => {
-      const n = (day.needs || []).find(x => x.dia && x.dia === r.fill);
+      // 🚆 임시·특수 근무(임시열차 등)는 누구 자리가 아니라서 비고를 비워요 (충당 DIA에 🚆임시3으로 보여요)
+      const n = (day.needs || []).find(x => x.dia && x.dia === r.fill && !x.special);
       return `<tr>${tdm(r.label)}${tdm(r.emp.name, "", 2)}${tdm(fillText(r.fill || ""), "b", 2)}${tdm(joinNote_(n ? `${n.name} ${n.vacancy ? "" : n.type + " "}자리`.replace(/\s+자리$/, " 자리") : "", r.userNote), "g", 2)}</tr>`;
     }).join("") + "</table>" : "";
     const chHtml = changes.length ? `<table class="t">${COLG}<tr><th class="side" rowspan="${changes.length + 1}">교<br>번<br>변<br>경</th><th colspan="4">변경 내용</th><th colspan="3">바뀐 뒤</th></tr>` + changes.map(c => {
