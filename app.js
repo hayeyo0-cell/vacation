@@ -11784,6 +11784,7 @@ function FillStatusPanel({
     const headerColor = dateHeaderColor(dateStr, holidaySet);
     const nameOfDia = {};
     day.needs.forEach(n => {
+      if (n.selfTemp) return; // 🚆 본인이 맡은 임시근무는 줄에 "임시3"만 보여요 (이름 중복 안 되게)
       if (!nameOfDia[n.dia]) nameOfDia[n.dia] = n.name;
     });
     const coveredBy = {};
@@ -12624,6 +12625,7 @@ ${scope} .pt{text-align:right;font-size:9px;color:#777;margin-top:1.5mm}`;
     const day = buildDay(bigDate, true);
     const nameOfDia = {};
     day.needs.forEach(n => {
+      if (n.selfTemp) return;
       if (!nameOfDia[n.dia]) nameOfDia[n.dia] = `${n.name} ${n.type}`;
     });
     // 대1·대2·대3·대4·대4~ → S1·S2… → 휴충당을 제목 없이 한 목록으로 이어서, 자동인 "전날 야간 충당"은 맨 아래
