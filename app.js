@@ -12344,29 +12344,44 @@ function FillStatusPanel({
     const COLG = '<colgroup><col style="width:9mm"><col style="width:25mm"><col style="width:37mm"><col style="width:18mm"><col style="width:30mm"><col style="width:18mm"><col style="width:35mm"><col style="width:18mm"></colgroup>';
     // 문서에서는 교번 뒤 "d"를 빼요 (21d → 21, 21~·대6·휴3 등은 그대로)
     const noD = v => String(v == null ? "" : v).replace(/(\d)d(?![A-Za-z])/g, "$1");
-    const td = (v, cls, span) => `<td${cls ? ` class="${cls}"` : ""}${span ? ` colspan="${span}"` : ""}>${esc(noD(v))}</td>`;
+    // ✂️ 칸보다 글자가 길면 글자를 줄이고, 그래도 길면 두 줄로 나눠서 칸에 맞춰요 (mm = 칸 너비)
+    const fitSt_ = (v, mm) => {
+      const t = noD(v);
+      if (!mm || !t) return "";
+      let em = 0;
+      for (const ch of t) em += /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af\u4e00-\u9fff]/.test(ch) ? 1 : ch === " " ? 0.32 : 0.6;
+      const avail = (mm - 2.4) * 3.78,
+        need = em * fontPx;
+      if (need <= avail) return "";
+      const s1 = avail / need;
+      if (s1 >= 0.8) return ` style="font-size:${(fontPx * s1).toFixed(1)}px"`;
+      const byH = rowMm * 3.78 / (2 * 1.1 * fontPx);
+      const s2 = Math.max(0.5, Math.min(1, byH, 2 * avail * 0.9 / need));
+      return ` style="font-size:${(fontPx * s2).toFixed(1)}px;white-space:normal;line-height:1.1;word-break:keep-all;overflow-wrap:anywhere"`;
+    };
+    const td = (v, cls, span, mm) => `<td${cls ? ` class="${cls}"` : ""}${span ? ` colspan="${span}"` : ""}${fitSt_(v, mm)}>${esc(noD(v))}</td>`;
     // 휴충당 표시 - 칸 전체가 아니라 글자에만 형광펜처럼 (요일 표시와 같은 방식)
-    const tdm = (v, cls, span) => `<td${cls ? ` class="${cls}"` : ""}${span ? ` colspan="${span}"` : ""}>${v == null || v === "" ? "" : `<span class="mk">${esc(noD(v))}</span>`}</td>`;
+    const tdm = (v, cls, span, mm) => `<td${cls ? ` class="${cls}"` : ""}${span ? ` colspan="${span}"` : ""}${fitSt_(v, mm)}>${v == null || v === "" ? "" : `<span class="mk">${esc(noD(v))}</span>`}</td>`;
     let yugoHtml = yugo.map(y => {
       const T = y.hl ? tdm : td;
-      return `<tr>${T(y.name)}${T(y.type)}${T(y.dia)}${T(y.c1n)}${T(y.c1d)}${T(y.c2n)}${T(y.c2d)}</tr>`;
+      return `<tr>${T(y.name, "", 0, 25)}${T(y.type, "", 0, 37)}${T(y.dia, "", 0, 18)}${T(y.c1n, "", 0, 30)}${T(y.c1d, "", 0, 18)}${T(y.c2n, "", 0, 35)}${T(y.c2d, "", 0, 18)}</tr>`;
     }).join("");
     for (let i = yugo.length; i < yugoLines; i++) yugoHtml += "<tr>" + "<td></td>".repeat(7) + "</tr>";
     const joinNote_ = (a, b) => [a, b].map(x => String(x || "").trim()).filter(Boolean).join(" · ");
     const sbHtml = standby.map(r => {
       const [f, note] = standbyText(r);
-      return `<tr>${td(String(r.label || "").replace(/^대/, ""))}${td(r.emp.name, "", 2)}${td(f, "b", 2)}${td(joinNote_(note, r.userNote), "g", 2)}</tr>`;
+      return `<tr>${td(String(r.label || "").replace(/^대/, ""))}${td(r.emp.name, "", 2)}${td(f, "b", 2)}${td(joinNote_(note, r.userNote), "g", 2, 53)}</tr>`;
     }).join("") || `<tr><td colspan="7" class="g">-</td></tr>`;
     let sHtml = "";
     for (let i = 0; i < sCount; i++) {
       const r = sRows[i];
       const [f, note] = r ? standbyText(r) : ["", ""];
-      sHtml += `<tr>${i === 0 ? `<th class="side" rowspan="${sCount}">S</th>` : ""}${td(r ? String(r.label || "").replace(/^S/, "") : i + 1)}${td(r ? r.emp.name : "", "", 2)}${td(f, "b", 2)}${td(joinNote_(note, r && r.userNote), "g", 2)}</tr>`;
+      sHtml += `<tr>${i === 0 ? `<th class="side" rowspan="${sCount}">S</th>` : ""}${td(r ? String(r.label || "").replace(/^S/, "") : i + 1)}${td(r ? r.emp.name : "", "", 2)}${td(f, "b", 2)}${td(joinNote_(note, r && r.userNote), "g", 2, 53)}</tr>`;
     }
     const hyuHtml = hyuRows.length ? `<table class="t">${COLG}<tr><th class="side" rowspan="${hyuRows.length + 1}">휴<br>충<br>당</th><th>교 번</th><th colspan="2">성 명</th><th colspan="2">충당 DIA</th><th colspan="2">비 고</th></tr>` + hyuRows.map(r => {
       // 🚆 임시·특수 근무(임시열차 등)는 누구 자리가 아니라서 비고를 비워요 (충당 DIA에 🚆임시3으로 보여요)
       const n = (day.needs || []).find(x => x.dia && x.dia === r.fill && !x.special);
-      return `<tr>${tdm(r.label)}${tdm(r.emp.name, "", 2)}${tdm(fillText(r.fill || ""), "b", 2)}${tdm(joinNote_(n ? `${n.name} ${n.vacancy ? "" : n.type + " "}자리`.replace(/\s+자리$/, " 자리") : "", r.userNote), "g", 2)}</tr>`;
+      return `<tr>${tdm(r.label)}${tdm(r.emp.name, "", 2)}${tdm(fillText(r.fill || ""), "b", 2)}${tdm(joinNote_(n ? `${n.name} ${n.vacancy ? "" : n.type + " "}자리`.replace(/\s+자리$/, " 자리") : "", r.userNote), "g", 2, 53)}</tr>`;
     }).join("") + "</table>" : "";
     const chHtml = changes.length ? `<table class="t">${COLG}<tr><th class="side" rowspan="${changes.length + 1}">교<br>번<br>변<br>경</th><th colspan="4">변경 내용</th><th colspan="3">바뀐 뒤</th></tr>` + changes.map(c => {
       const what = c.type === "swap" && c.b ? `${c.a.code} ${c.a.name} ⇄ ${c.b.code} ${c.b.name}` : `${c.a.name} ${c.a.code} → ${c.to}`;
@@ -12376,7 +12391,7 @@ function FillStatusPanel({
     let opsHtml = "";
     for (let i = 0; i < opsLines; i++) {
       const pair = [ops[i * 2], ops[i * 2 + 1]];
-      opsHtml += "<tr>" + pair.map((o, k) => o ? `${td(o.name, "", k ? 2 : 0)}${td(o.type + (o.memo ? ` (${o.memo})` : ""), "", 2)}` : k ? `<td colspan="2"></td><td colspan="2"></td>` : `<td></td><td colspan="2"></td>`).join("") + "</tr>";
+      opsHtml += "<tr>" + pair.map((o, k) => o ? `${td(o.name, "", k ? 2 : 0, k ? 30 : 25)}${td(o.type + (o.memo ? ` (${o.memo})` : ""), "", 2, k ? 53 : 55)}` : k ? `<td colspan="2"></td><td colspan="2"></td>` : `<td></td><td colspan="2"></td>`).join("") + "</tr>";
     }
     const sb = info && info.savedBy ? `<b>✔ 확인</b><div class="sm">${info.savedAt ? esc(fmtStamp_(info.savedAt)) : ""}</div>` : `<span class="g">미확인</span>`;
     const html = `<div class="doc">
