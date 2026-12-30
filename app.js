@@ -14156,7 +14156,7 @@ function HyuchungdangAdminPanel({
     hyuFetchedRef_.current[key] = true;
     const end = `${y}-${pad2(m + 1)}-${pad2(new Date(y, m + 1, 0).getDate())}`;
     const to = end < hyuLiveFrom_ ? end : addDaysStr_(hyuLiveFrom_, -1);
-    waitForFirestore().then(() => window.HyuchungdangAPI.getByRange(addDaysStr_(start, -1), to)).then(list => {
+    waitForFirestore().then(() => hyuRangeCached_(addDaysStr_(start, -1), to)).then(list => {
       const add = (list || []).filter(r => r.branch === branch);
       setAllRequests(prev => {
         const mp = new Map(prev.map(r => [r.id, r]));
@@ -14187,40 +14187,18 @@ function HyuchungdangAdminPanel({
       });
       return;
     }
+    // 1) 이 기기에 저장해 둔 게 최신이면 그대로 (읽기 0)
     const key = `hyu_past_v1_${branch}${window.APP_STORAGE_SUFFIX || ""}_${year}`;
     let c = null;
     try {
       c = JSON.parse(localStorage.getItem(key) || "null");
     } catch (_) {}
-    const valid = c && Array.isArray(c.recs) && c.upTo && c.fullAt;
-    const needFull = !valid || diffDays_(c.fullAt, today) >= 30;
-    if (!needFull && c.upTo >= target) {
-      setHyuPast_(prev => ({
-        ...prev,
-        [year]: c.recs
-      }));
-      return;
-    }
-    const from = needFull ? yStart : addDaysStr_(c.upTo, 1);
-    hyuPastBusy_.current[year] = true;
-    waitForFirestore().then(() => window.HyuchungdangAPI.getByRange(from, target)).then(list => {
-      const slim = (list || []).filter(r => r.branch === branch).map(r => ({
-        id: r.id,
-        employeeId: r.employeeId,
-        date: r.date,
-        status: r.status,
-        confirmed: !!r.confirmedBy
-      }));
-      let recs = slim;
-      if (!needFull) {
-        const mp = new Map(c.recs.map(r => [r.id, r]));
-        slim.forEach(r => mp.set(r.id, r));
-        recs = Array.from(mp.values());
-      }
+    const okRecs = x => x && Array.isArray(x.recs) && x.upTo;
+    const useRecs = (recs, upTo, fullAt) => {
       try {
         localStorage.setItem(key, JSON.stringify({
-          upTo: target,
-          fullAt: needFull ? today : c.fullAt,
+          upTo,
+          fullAt: fullAt || "",
           recs
         }));
       } catch (_) {}
@@ -14228,6 +14206,54 @@ function HyuchungdangAdminPanel({
         ...prev,
         [year]: recs
       }));
+    };
+    if (okRecs(c) && c.upTo >= target) {
+      setHyuPast_(prev => ({
+        ...prev,
+        [year]: c.recs
+      }));
+      return;
+    }
+    const slimOf = list => (list || []).filter(r => r.branch === branch).map(r => ({
+      id: r.id,
+      employeeId: r.employeeId,
+      date: r.date,
+      status: r.status,
+      confirmed: !!r.confirmedBy
+    }));
+    const API = window.SystemAPI;
+    const hasShared = !!(API && API.getHyuStats && API.saveHyuStats);
+    hyuPastBusy_.current[year] = true;
+    // 2) 운용 기기가 같이 쓰는 요약 문서(1건)를 읽고, 그 뒤로 새로 생긴 며칠치만 더 읽어요
+    //    한 달에 한 번 전체로 다시 맞추는 건 슈퍼관리자 기기에서만 해요 (기기마다 수천 건씩 읽지 않게)
+    waitForFirestore().then(() => hasShared ? API.getHyuStats(branch, year).catch(() => null) : null).then(sh0 => {
+      // (index.html이 예전 것이면 요약 문서 없이 이 기기 저장분으로 예전처럼 해요)
+      //  요약 문서가 아직 없거나 못 읽으면(권한 등) 이 기기 저장분에서 이어가요 - 기기마다 매일 전체를 읽는 일이 없게
+      const fromShared = hasShared && okRecs(sh0);
+      const sh = fromShared ? sh0 : okRecs(c) ? c : null;
+      const shOk = okRecs(sh);
+      const rebuild = !shOk || (fromShared ? window.__vacSuperAdmin : true) && (!sh.fullAt || diffDays_(sh.fullAt, today) >= 30);
+      if (!rebuild && sh.upTo >= target) {
+        useRecs(sh.recs, sh.upTo, sh.fullAt);
+        return;
+      }
+      const from = rebuild ? yStart : addDaysStr_(sh.upTo, 1);
+      return window.HyuchungdangAPI.getByRange(from, target).then(list => {
+        const slim = slimOf(list);
+        let recs = slim;
+        if (!rebuild) {
+          const mp = new Map(sh.recs.map(r => [r.id, r]));
+          slim.forEach(r => mp.set(r.id, r));
+          recs = Array.from(mp.values());
+        }
+        const fullAt = rebuild ? today : sh.fullAt;
+        useRecs(recs, target, fullAt);
+        if (hasShared) API.saveHyuStats(branch, year, {
+          upTo: target,
+          fullAt,
+          recs
+        }).catch(e => console.warn("휴충당 요약 저장 실패:", e));
+      });
     }).catch(err => console.warn("휴충당 지난 기록 불러오기 실패:", err)).finally(() => {
       hyuPastBusy_.current[year] = false;
     });

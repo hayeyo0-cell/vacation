@@ -815,6 +815,14 @@
       const snap = await getDoc(doc(db, SYSTEM_COLLECTION, "backup_meta"));
       return snap.exists() ? snap.data() : null;
     },
+    // 📉 휴충당 "올해 확정 ○건"용 지난 기록 요약 - system/hyu_stats_{소속}_{연도} 문서 1개를 운용 기기가 같이 써요
+    async getHyuStats(branch, year) {
+      const snap = await getDoc(doc(db, SYSTEM_COLLECTION, `hyu_stats_${branch}_${year}`));
+      return snap.exists() ? snap.data() : null;
+    },
+    async saveHyuStats(branch, year, data) {
+      await setDoc(doc(db, SYSTEM_COLLECTION, `hyu_stats_${branch}_${year}`), { ...data, updatedAt: serverTimestamp() });
+    },
     async markBackupDone() {
       await setDoc(
         doc(db, SYSTEM_COLLECTION, "backup_meta"),
@@ -851,7 +859,7 @@
   window.dispatchEvent(new Event("firestore-ready"));
 </script>
 
-<script src="app.js?v=20261230meter2"></script>
+<script src="app.js?v=20261230stats1"></script>
 
 <script>
   if ("serviceWorker" in navigator) {
