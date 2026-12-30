@@ -10903,11 +10903,14 @@ function FillStatusPanel({
     }));
     // 🆕 충당1 - 전날 야간을 충당한 사람은 (대기가 아니어도) 오늘 그 비번(예: 22~)을 이어서 해요.
     // 대기·S·휴충당 줄에 없는 사람(오늘 원래 교번이 14d 같은 일반 근무)도 "전날 야간 충당" 줄로 넣어요.
+    // 🚆 전날 임시열차(임시2)를 맡았고 오늘 그 끝부분(임시2~)이 장부에 있으면, 야간처럼 오늘 이어서 해요
+    const tempCarry_ = pf => !!pf && isSpecialFillCode_(branch, pf) && !/~$/.test(String(pf).trim()) && needs.some(n => n.special && n.dia === String(pf).trim() + "~");
+    const carriesNight_ = pf => !!pf && (isNightShiftCode(pf, branch) && !/^대/.test(pf) || tempCarry_(pf));
     const inRows = new Set(rows.map(r => r.emp.name));
     people.forEach(p => {
       const pf = prevFillByName[p.emp.name];
       if (!pf || inRows.has(p.emp.name) || vacByName[p.emp.name]) return;
-      if (isNightShiftCode(pf, branch) && !/^대/.test(pf)) rows.push({
+      if (carriesNight_(pf)) rows.push({
         ...p,
         key: "야_" + p.emp.name,
         group: "전일야간",
@@ -10932,10 +10935,11 @@ function FillStatusPanel({
       } else if (r.hyuDia) {
         r.locked = true;
         r.fill = r.hyuDia;
-      } else if (pf && isNightShiftCode(pf, branch) && !/^대/.test(pf)) {
+      } else if (carriesNight_(pf)) {
         // 전날 야간(뒤에 ~ 짝이 있는 교번)을 충당했으면 오늘은 그 비번(예: 29~)을 이어서 해요
         r.locked = true;
-        r.fill = nightDiaToOffDutyDia(pf);
+        r.fill = tempCarry_(pf) ? String(pf).trim() + "~" : nightDiaToOffDutyDia(pf);
+        if (tempCarry_(pf)) r.tempCarry = true;
         r.nightCarry = true;
         r.carryFrom = pf;
       } else if (r.off) {
@@ -11944,7 +11948,7 @@ function FillStatusPanel({
         if (state === "ok" && notConfirmed) state = "wait";
         // 휴충당으로 메워진 줄은 연한 붉은색으로 표시해요
         const byHyu = fr && fr.group === "휴충당" || vac && rowByFill[vac.dia] && rowByFill[vac.dia].group === "휴충당";
-        out.push(line("n" + i, n.special ? "🚆 " + n.dia : n.dia, n.special || n.name === n.type ? n.name : `${n.name} (${n.type})`, n.special ? null : extra, state, byHyu));
+        out.push(line("n" + i, n.special ? "🚆 " + n.dia : n.dia, n.special && /~$/.test(n.dia) ? fr && fr.nightCarry ? extra : "" : n.special || n.name === n.type ? n.name : `${n.name} (${n.type})`, n.special ? null : extra, state, byHyu));
       });
       // 비번 휴가 기록 없이 비게 된 교번이 있으면 맨 아래에
       day.needs.forEach((n, i) => {
@@ -11999,7 +12003,7 @@ function FillStatusPanel({
       }, foldable ? `${folded ? "▶" : "▼"} ${title} ${list.length}명${folded ? " · 눌러서 보기" : ""}` : title), !folded && list.map(r => {
         let right;
         if (r.locked) {
-          const txt = r.fill === "又" ? `又 · ${r.note || ""}` : r.fill === "대기휴무" ? `${r.note} · 대기휴무` : r.fill ? `${isSpecialFillCode_(branch, r.fill) ? "🚆 " : ""}${r.fill}${nameOfDia[r.fill] ? ` (${nameOfDia[r.fill]})` : ""}` : r.off && r.code ? r.code : "-"; // 야간대기 비번(대4~)이 전날 충당 없이 대기만 했으면 그대로 "대4~"
+          const txt = r.tempCarry ? `${/^대\d+$/.test(String(r.code || "")) ? "又 · " : ""}🚆 ${r.fill} (전일 ${r.carryFrom} 충당)` : r.fill === "又" ? `又 · ${r.note || ""}` : r.fill === "대기휴무" ? `${r.note} · 대기휴무` : r.fill ? `${isSpecialFillCode_(branch, r.fill) ? "🚆 " : ""}${r.fill}${nameOfDia[r.fill] ? ` (${nameOfDia[r.fill]})` : ""}` : r.off && r.code ? r.code : "-"; // 야간대기 비번(대4~)이 전날 충당 없이 대기만 했으면 그대로 "대4~"
           right = /*#__PURE__*/React.createElement("div", {
             style: {
               fontSize: "13px",
@@ -12311,6 +12315,7 @@ function FillStatusPanel({
       const f = r.fill || "";
       if (f === "又") return ["又", r.note || ""];
       if (f === "대기휴무") return ["대기휴무", r.note || ""];
+      if (r.tempCarry && /^대\d+$/.test(String(r.code || ""))) return ["又", `전일 ${r.carryFrom} 충당 (${f})`];
       if (r.nightCarry) return [f, `전일 ${r.carryFrom} 충당`];
       if (f === "대기확정") return [isNightShiftCode(r.code, branch) ? "야간대기" : "대기", ""];
       if (day.isFill(f)) return [fillText(f), ""];
