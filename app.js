@@ -11947,7 +11947,7 @@ function FillStatusPanel({
         // 충당은 됐어도 운용 확인 전이면 "확인 전"
         if (state === "ok" && notConfirmed) state = "wait";
         // 휴충당으로 메워진 줄은 연한 붉은색으로 표시해요
-        const byHyu = fr && fr.group === "휴충당" || vac && rowByFill[vac.dia] && rowByFill[vac.dia].group === "휴충당";
+        const byHyu = fr && (fr.group === "휴충당" || fr.nightCarry && /^휴/.test(String(fr.code || ""))) || vac && rowByFill[vac.dia] && rowByFill[vac.dia].group === "휴충당";
         out.push(line("n" + i, n.special ? "🚆 " + n.dia : n.dia, n.special && /~$/.test(n.dia) ? fr && fr.nightCarry ? extra : "" : n.special || n.name === n.type ? n.name : `${n.name} (${n.type})`, n.special ? null : extra, state, byHyu));
       });
       // 비번 휴가 기록 없이 비게 된 교번이 있으면 맨 아래에
@@ -12280,7 +12280,7 @@ function FillStatusPanel({
           const code_ = me ? String(me.code || "") : emp_ ? String(codeOn(emp_, dateStr) || "") : "";
           out.c1n = pr.emp.name;
           out.c1d = code_;
-          if (pr.group === "휴충당") out.hl = true;
+          if (pr.group === "휴충당" || /^휴/.test(code_)) out.hl = true;
           if (!code_ || noNeedCode(code_)) out.c2n = "又";else {
             const r2 = coverOf(code_);
             if (r2) {
@@ -12294,6 +12294,8 @@ function FillStatusPanel({
       }
       if (!r) return out;
       if (r.group === "휴충당") out.hl = true;
+      // 쉬는 날(휴N)에 전날 야간·임시를 이어서 하면 휴충당의 연속이라 형광펜
+      if (r.nightCarry && /^휴/.test(String(r.code || ""))) out.hl = true;
       if (r.nightCarry) {
         out.c1n = r.emp.name;
         out.c1d = r.code || "";
@@ -12315,7 +12317,7 @@ function FillStatusPanel({
       const f = r.fill || "";
       if (f === "又") return ["又", r.note || ""];
       if (f === "대기휴무") return ["대기휴무", r.note || ""];
-      if (r.tempCarry && /^대\d+$/.test(String(r.code || ""))) return ["又", `전일 ${r.carryFrom} 충당 (${f})`];
+      if (r.tempCarry && /^대\d+$/.test(String(r.code || ""))) return ["又", `전일 ${r.carryFrom} 충당`];
       if (r.nightCarry) return [f, `전일 ${r.carryFrom} 충당`];
       if (f === "대기확정") return [isNightShiftCode(r.code, branch) ? "야간대기" : "대기", ""];
       if (day.isFill(f)) return [fillText(f), ""];
@@ -12372,7 +12374,12 @@ function FillStatusPanel({
       return `<tr>${T(y.name, "", 0, 25)}${T(y.type, "", 0, 37)}${T(y.dia, "", 0, 18)}${T(y.c1n, "", 0, 30)}${T(y.c1d, "", 0, 18)}${T(y.c2n, "", 0, 35)}${T(y.c2d, "", 0, 18)}</tr>`;
     }).join("");
     for (let i = yugo.length; i < yugoLines; i++) yugoHtml += "<tr>" + "<td></td>".repeat(7) + "</tr>";
-    const joinNote_ = (a, b) => [a, b].map(x => String(x || "").trim()).filter(Boolean).join(" · ");
+    const joinNote_ = (a, b) => {
+      const x = String(a || "").trim(),
+        y = String(b || "").trim();
+      if (x && y && (x.includes(y) || y.includes(x))) return x.length >= y.length ? x : y; // 같은 말이 두 번 안 나오게
+      return [x, y].filter(Boolean).join(" · ");
+    };
     const sbHtml = standby.map(r => {
       const [f, note] = standbyText(r);
       return `<tr>${td(String(r.label || "").replace(/^대/, ""))}${td(r.emp.name, "", 2)}${td(f, "b", 2)}${td(joinNote_(note, r.userNote), "g", 2, 53)}</tr>`;
