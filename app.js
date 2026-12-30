@@ -3029,6 +3029,56 @@ function afterVacWrite_(p) {
     return r;
   });
 }
+// 📉 휴충당 기록 짧은 캐시 - 같은 기간을 2분 안에 다시 열면 방금 읽은 걸 다시 써요 (충당 현황·모아보기·휴충당 관리가 같이 써요)
+//  이 기기에서 휴충당을 신청·확정·취소·삭제하면 캐시를 바로 버려서, 내가 바꾼 건 항상 바로 보여요.
+//  다른 사람이 바꾼 건 최대 2분 늦게 보일 수 있어요.
+const HYU_CACHE_MS_ = 2 * 60 * 1000;
+let HYU_CACHE_ = [];
+let HYU_CACHE_WRAPPED_ = false;
+let HYU_CACHE_GEN_ = 0;
+function hyuCacheClear_() {
+  HYU_CACHE_ = [];
+  HYU_CACHE_GEN_++;
+}
+function hyuRangeCached_(from, to) {
+  const api = window.HyuchungdangAPI;
+  if (!HYU_CACHE_WRAPPED_ && api) {
+    HYU_CACHE_WRAPPED_ = true;
+    Object.keys(api).forEach(k => {
+      if (typeof api[k] !== "function" || /^(get|list)/.test(k)) return;
+      const orig = api[k];
+      api[k] = function () {
+        hyuCacheClear_();
+        const out = orig.apply(this, arguments);
+        if (out && typeof out.then === "function") return out.then(v => {
+          hyuCacheClear_();
+          return v;
+        }, e => {
+          hyuCacheClear_();
+          throw e;
+        });
+        return out;
+      };
+    });
+  }
+  const now = Date.now();
+  HYU_CACHE_ = HYU_CACHE_.filter(c => now - c.at < HYU_CACHE_MS_);
+  const hit = HYU_CACHE_.find(c => c.from <= from && c.to >= to);
+  if (hit) return Promise.resolve(hit.data.filter(r => (r.date || "") >= from && (r.date || "") <= to));
+  const startedAt = now,
+    gen = HYU_CACHE_GEN_;
+  return api.getByRange(from, to).then(list => {
+    const data = list || [];
+    // 읽는 사이에 내가 무언가 바꿨으면(캐시가 비워졌으면) 저장하지 않아요
+    if (gen === HYU_CACHE_GEN_) HYU_CACHE_.push({
+      from,
+      to,
+      at: startedAt,
+      data
+    });
+    return data.slice();
+  });
+}
 const VacFacade = {
   getByDate(dateStr, branch) {
     return USE_DAY_DOCS ? window.VacationDayAPI.getByDate(dateStr, branch) : window.VacationAPI.getByDate(dateStr, branch);
@@ -10817,7 +10867,7 @@ function FillStatusPanel({
     const prevDay = addDays(first, -1);
     const nextDay = addDays(last, 1);
     // 휴충당은 보고 있는 달(앞뒤 하루 포함)만 읽어요 - 예전엔 전체 기록을 읽어서 읽기 사용량이 많았어요
-    const loadHyu = () => window.HyuchungdangAPI.getByRange ? window.HyuchungdangAPI.getByRange(prevDay, nextDay).then(list => (list || []).filter(r => r.branch === branch)) : window.HyuchungdangAPI.listAllForBranch(branch);
+    const loadHyu = () => window.HyuchungdangAPI.getByRange ? hyuRangeCached_(prevDay, nextDay).then(list => (list || []).filter(r => r.branch === branch)) : window.HyuchungdangAPI.listAllForBranch(branch);
     // 📉 그 달 휴가 기록은 달력이 방금(3분 안) 읽어 둔 걸 같이 쓰고, 앞뒤 하루만 따로 읽어요
     const loadVacs = () => {
       const mc = getMonthCache && getMonthCache(ym);
@@ -13068,7 +13118,7 @@ ${scope} .pt{text-align:right;font-size:9px;color:#777;margin-top:1.5mm}`;
     }
     // 한 번 열 때 그 기간만 읽어요 (휴가 약 39일치 + 휴충당 + 충당 문서 2~3개)
     window.__rdTag = "모아보기";
-    const loadHyu = () => window.HyuchungdangAPI.getByRange ? window.HyuchungdangAPI.getByRange(addDays(from, -1), to).then(list => (list || []).filter(r => r.branch === branch)) : window.HyuchungdangAPI.listAllForBranch(branch);
+    const loadHyu = () => window.HyuchungdangAPI.getByRange ? hyuRangeCached_(addDays(from, -1), to).then(list => (list || []).filter(r => r.branch === branch)) : window.HyuchungdangAPI.listAllForBranch(branch);
     waitForFirestore().then(() => Promise.all([VacFacade.getByRange(addDays(from, -1), to, branch), loadHyu(), ...months.map(m => window.FillAPI.getMonth(branch, m))])).then(([v, h, ...fs]) => {
       window.__rdTag = "충당 현황";
       const vs = (v || []).filter(r => r.branch === branch && r.status !== "취소됨");
@@ -14086,7 +14136,7 @@ function HyuchungdangAdminPanel({
   const load = () => {
     setLoading(true);
     hyuFetchedRef_.current = {};
-    const live = () => window.HyuchungdangAPI.getByRange ? window.HyuchungdangAPI.getByRange(hyuLiveFrom_, "9999-12-31").then(list => (list || []).filter(r => r.branch === branch)) : window.HyuchungdangAPI.listAllForBranch(branch);
+    const live = () => window.HyuchungdangAPI.getByRange ? hyuRangeCached_(hyuLiveFrom_, "9999-12-31").then(list => (list || []).filter(r => r.branch === branch)) : window.HyuchungdangAPI.listAllForBranch(branch);
     waitForFirestore().then(live).then(data => {
       setAllRequests(data || []);
       setTimeout(() => loadMonthExtra_(viewYearRef_.current, viewMonthRef_.current), 0);
