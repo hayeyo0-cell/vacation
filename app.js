@@ -5723,7 +5723,7 @@ function MainScreen({
   };
   return /*#__PURE__*/React.createElement("div", {
     style: cal.wrap
-  }, /*#__PURE__*/React.createElement("div", {
+  }, isSuperAdmin && /*#__PURE__*/React.createElement(ReadMeterBadge_, null), /*#__PURE__*/React.createElement("div", {
     style: {
       ...cal.header,
       position: "relative"
@@ -10548,6 +10548,134 @@ function renderFloatingWindow_(win, width, onClose, children, headerExtra) {
 // 저장하면 fill_assignments/{소속}_{YYYY-MM} 문서의 days[날짜]에 들어가고, 교번앱이 읽어서 충당자 교번을 바꿔요.
 // 화면 순서: 대1·대2·대3·대4 → 대4~(야간비번) → S교번(토·휴일, 있을 때만) → 휴충당(확정된 사람만)
 // PC에서는 휴가확인 창처럼 전날·당일·다음날 3열, 휴대폰은 하루씩 (좌우로 밀어서 넘기기)
+// 📊 읽기 계측 - 지금 보고 있는 화면 이름을 붙여서 읽기를 세요 (index.html이 세요)
+function useReadTag_(tag) {
+  useEffect(() => {
+    const prev = window.__rdTag;
+    window.__rdTag = tag;
+    return () => {
+      window.__rdTag = prev;
+    };
+  }, [tag]);
+}
+// 📊 슈퍼관리자만 보이는 읽기 계측 (왼쪽 아래) - 이 기기에서 오늘 읽은 문서 수
+function ReadMeterBadge_() {
+  const [, setTick] = useState(0);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const id = setInterval(() => setTick(t => t + 1), 3000);
+    return () => clearInterval(id);
+  }, []);
+  const m = window.__readMeter;
+  if (!m) return null;
+  const rows = Object.entries(m.by || {}).sort((a, b) => b[1].reads - a[1].reads);
+  const fmt = n => Number(n || 0).toLocaleString("ko-KR");
+  return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+    onClick: () => setOpen(true),
+    style: {
+      position: "fixed",
+      left: "8px",
+      bottom: "8px",
+      zIndex: 9000,
+      background: "rgba(30,30,30,0.75)",
+      color: "#fff",
+      fontSize: "11px",
+      fontWeight: 700,
+      padding: "4px 8px",
+      borderRadius: "10px",
+      cursor: "pointer"
+    }
+  }, "📊 ", fmt(m.total)), open && /*#__PURE__*/React.createElement("div", {
+    onClick: () => setOpen(false),
+    style: {
+      position: "fixed",
+      inset: 0,
+      zIndex: 9001,
+      background: "rgba(0,0,0,0.4)",
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      padding: "16px"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    onClick: e => e.stopPropagation(),
+    style: {
+      background: "#fff",
+      borderRadius: "14px",
+      padding: "16px",
+      width: "100%",
+      maxWidth: "460px",
+      maxHeight: "80vh",
+      overflow: "auto"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: "16px",
+      fontWeight: 800,
+      marginBottom: "4px"
+    }
+  }, "📊 읽기 계측 (이 기기 · ", m.day, ")"), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: "12px",
+      color: "#666",
+      marginBottom: "10px"
+    }
+  }, "합계 ", fmt(m.total), "건 · 화면 · 컬렉션별 (읽은 문서 수 / 조회 횟수)"), rows.length ? rows.map(([k, v]) => /*#__PURE__*/React.createElement("div", {
+    key: k,
+    style: {
+      display: "flex",
+      justifyContent: "space-between",
+      gap: "8px",
+      fontSize: "13px",
+      padding: "5px 0",
+      borderBottom: "1px solid #eee"
+    }
+  }, /*#__PURE__*/React.createElement("span", {
+    style: {
+      minWidth: 0,
+      wordBreak: "keep-all"
+    }
+  }, k), /*#__PURE__*/React.createElement("b", {
+    style: {
+      whiteSpace: "nowrap"
+    }
+  }, fmt(v.reads), " / ", fmt(v.calls), "회"))) : /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: "13px",
+      color: "#999"
+    }
+  }, "아직 읽은 기록이 없어요"), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      gap: "8px",
+      marginTop: "12px"
+    }
+  }, /*#__PURE__*/React.createElement("button", {
+    onClick: () => {
+      if (window.__readMeterReset && confirm("오늘 계측 기록을 0부터 다시 셀까요?")) window.__readMeterReset();
+      setTick(t => t + 1);
+    },
+    style: {
+      flex: 1,
+      padding: "10px",
+      borderRadius: "10px",
+      border: "1px solid #ccc",
+      background: "#f5f5f5",
+      fontWeight: 700
+    }
+  }, "0부터 다시"), /*#__PURE__*/React.createElement("button", {
+    onClick: () => setOpen(false),
+    style: {
+      flex: 1,
+      padding: "10px",
+      borderRadius: "10px",
+      border: "none",
+      background: "#185FA5",
+      color: "#fff",
+      fontWeight: 700
+    }
+  }, "닫기")))));
+}
 function FillStatusPanel({
   branch,
   getMonthCache,
@@ -10557,6 +10685,7 @@ function FillStatusPanel({
   currentUser,
   onClose
 }) {
+  useReadTag_("충당 현황");
   const now = new Date();
   const todayKey = todayStr();
   const [viewYear, setViewYear] = useState(now.getFullYear());
@@ -12938,8 +13067,10 @@ ${scope} .pt{text-align:right;font-size:9px;color:#777;margin-top:1.5mm}`;
       ym = m === 12 ? `${y + 1}-01` : `${y}-${pad2(m + 1)}`;
     }
     // 한 번 열 때 그 기간만 읽어요 (휴가 약 39일치 + 휴충당 + 충당 문서 2~3개)
+    window.__rdTag = "모아보기";
     const loadHyu = () => window.HyuchungdangAPI.getByRange ? window.HyuchungdangAPI.getByRange(addDays(from, -1), to).then(list => (list || []).filter(r => r.branch === branch)) : window.HyuchungdangAPI.listAllForBranch(branch);
     waitForFirestore().then(() => Promise.all([VacFacade.getByRange(addDays(from, -1), to, branch), loadHyu(), ...months.map(m => window.FillAPI.getMonth(branch, m))])).then(([v, h, ...fs]) => {
+      window.__rdTag = "충당 현황";
       const vs = (v || []).filter(r => r.branch === branch && r.status !== "취소됨");
       const hs = (h || []).filter(r => r.status === "신청중" && r.confirmedBy && r.substituteDia);
       const merge = (prev, add) => {
@@ -13855,6 +13986,7 @@ function HyuchungdangAdminPanel({
   monthMap: parentMonthMap,
   monthMapYm
 }) {
+  useReadTag_("휴충당 관리");
   const now = new Date();
   const [viewYear, setViewYear] = useState(now.getFullYear());
   const [viewMonth, setViewMonth] = useState(now.getMonth()); // 0-indexed

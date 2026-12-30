@@ -51,8 +51,8 @@
     getFirestore,
     collection,
     addDoc,
-    getDocs,
-    getDoc,
+    getDocs as getDocsRaw_,
+    getDoc as getDocRaw_,
     setDoc,
     query,
     where,
@@ -60,7 +60,7 @@
     updateDoc,
     deleteDoc,
     serverTimestamp,
-    onSnapshot,
+    onSnapshot as onSnapshotRaw_,
     Timestamp,
     writeBatch,
     runTransaction,
@@ -75,6 +75,41 @@
     messagingSenderId: "1015564758748",
     appId: "1:1015564758748:web:11561d3fcf11f564308e19"
   };
+
+  // 📊 읽기 계측 - Firestore에서 읽은 문서 수를 화면·컬렉션별로 세요 (세기만 하고 읽기는 늘지 않아요)
+  //  슈퍼관리자 화면 왼쪽 아래 📊에서 봐요. 기록은 이 기기에만, 하루(한국 날짜) 단위로 남아요.
+  const RD_KEY_ = "vac_read_meter_v1";
+  const rdDay_ = () => new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+  let RD_ = null;
+  try { RD_ = JSON.parse(localStorage.getItem(RD_KEY_) || "null"); } catch (_) {}
+  if (!RD_ || RD_.day !== rdDay_()) RD_ = { day: rdDay_(), total: 0, by: {} };
+  window.__readMeter = RD_;
+  let rdSaveT_ = null;
+  const rdColl_ = (x) => {
+    try {
+      if (x && typeof x.path === "string") return x.path.split("/")[0];
+      const seg = x && x._query && x._query.path && x._query.path.segments;
+      if (seg && seg.length) return seg[0];
+    } catch (_) {}
+    return "?";
+  };
+  const rdCount_ = (x, n, kind) => {
+    try {
+      if (RD_.day !== rdDay_()) { RD_ = { day: rdDay_(), total: 0, by: {} }; window.__readMeter = RD_; }
+      const k = (window.__rdTag || "기본") + " · " + rdColl_(x) + (kind ? " · " + kind : "");
+      const c = Math.max(1, n || 0); // 결과가 0건이어도 조회 1번은 1건으로 계산돼요
+      RD_.total += c;
+      const b = RD_.by[k] || (RD_.by[k] = { reads: 0, calls: 0 });
+      b.reads += c;
+      b.calls += 1;
+      clearTimeout(rdSaveT_);
+      rdSaveT_ = setTimeout(() => { try { localStorage.setItem(RD_KEY_, JSON.stringify(RD_)); } catch (_) {} }, 1500);
+    } catch (_) {}
+  };
+  window.__readMeterReset = () => { RD_ = { day: rdDay_(), total: 0, by: {} }; window.__readMeter = RD_; try { localStorage.setItem(RD_KEY_, JSON.stringify(RD_)); } catch (_) {} };
+  const getDocs = async (q) => { const snap = await getDocsRaw_(q); rdCount_(q, snap.size); return snap; };
+  const getDoc = async (ref) => { const snap = await getDocRaw_(ref); rdCount_(ref, 1); return snap; };
+  const onSnapshot = (q, next, err) => onSnapshotRaw_(q, (snap) => { try { rdCount_(q, snap.docChanges().length, "실시간"); } catch (_) {} next(snap); }, err);
 
   const app = initializeApp(firebaseConfig);
   const db = getFirestore(app);
@@ -816,7 +851,7 @@
   window.dispatchEvent(new Event("firestore-ready"));
 </script>
 
-<script src="app.js?v=20261230temp9"></script>
+<script src="app.js?v=20261230meter1"></script>
 
 <script>
   if ("serviceWorker" in navigator) {
