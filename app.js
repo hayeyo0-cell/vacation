@@ -13023,7 +13023,7 @@ ${scope} .pt{text-align:right;font-size:9px;color:#777;margin-top:1.5mm}`;
     const nameOfDia = {};
     day.needs.forEach(n => {
       if (n.selfTemp) return;
-      if (!nameOfDia[n.dia]) nameOfDia[n.dia] = `${n.name} ${n.type}`;
+      if (!nameOfDia[n.dia]) nameOfDia[n.dia] = n.name === n.type || !n.type ? n.name : `${n.name} ${n.type}`; // 공란은 "공란" 한 번만
     });
     // 대1·대2·대3·대4·대4~ → S1·S2… → 휴충당을 제목 없이 한 목록으로 이어서, 자동인 "전날 야간 충당"은 맨 아래
     const groups = [["대기", ""], ["S", ""], ["휴충당", ""], ["전일야간", "전날 야간 충당 (비번 이어서)"]];
