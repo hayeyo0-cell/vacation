@@ -10746,6 +10746,7 @@ function FillStatusPanel({
   const [loading, setLoading] = useState(true);
   const [selectedDate, setSelectedDate] = useState(null);
   const [drafts, setDrafts] = useState({}); // { 날짜: { 줄키: 고른 값 } }
+  const [manualEdit, setManualEdit] = useState(null); // ✋ 충당 불필요 수동 처리 창 { dateStr, key, label, reason, has }
   // 🔄 교번변경 입력창 { date, type: "swap"|"set", a, b, to }
   const [changeForm, setChangeForm] = useState(null);
   const setChangesDraft_ = (dateStr, list) => setDrafts(prev => ({
@@ -10928,6 +10929,8 @@ function FillStatusPanel({
     const opsLeaves = draft.__ops !== undefined ? draft.__ops : fillDays[dateStr] && Array.isArray(fillDays[dateStr].opsLeaves) ? fillDays[dateStr].opsLeaves : [];
     // 📝 비고 - 특별한 사유·전달사항 (기록용)
     const memo = draft.__memo !== undefined ? draft.__memo : fillDays[dateStr] && typeof fillDays[dateStr].memo === "string" ? fillDays[dateStr].memo : "";
+    // ✋ 운용이 직접 "충당 불필요(又)"로 처리한 유고 줄 { "교번|이름": 사유 }
+    const manualNoNeed = draft.__manual !== undefined ? draft.__manual : fillDays[dateStr] && fillDays[dateStr].manualNoNeed && typeof fillDays[dateStr].manualNoNeed === "object" ? fillDays[dateStr].manualNoNeed : {};
     const changedCode = {}; // 이름 → 바뀐 교번
     changes.forEach(c => {
       if (!c || !c.a) return;
@@ -10981,6 +10984,32 @@ function FillStatusPanel({
       return ra[0] - rb[0] || ra[1] - rb[1] || a.dia.localeCompare(b.dia);
     });
     needs = needs.filter(Boolean);
+    // 🚚 자리 이동 첫날 - 그 자리 교번이 비번(28~ 등)이면 전날 그 자리에서 야간(28d)을 탄 이전 주인이 이어서 해요.
+    //  그래서 새 주인의 휴가·교육은 메울 근무가 없어요(又) → "28~ 허덕영 (교육) - 전병석 (전일 28d 이어서)"
+    try {
+      const seatsToday_ = employeesOnDate_(branchEmployees, dateStr);
+      const seatsPrev_ = employeesOnDate_(branchEmployees, addDays(dateStr, -1));
+      needs.forEach(n => {
+        if (!n || n.special || n.noNeed || !/^\d+~$/.test(n.dia)) return;
+        const seat = seatsToday_.find(e => e.name === n.name);
+        const prev = seat && seatsPrev_.find(e => e.id === seat.id);
+        if (!prev || !prev.name || prev.name === n.name) return;
+        n.noNeed = true;
+        n.rest = false;
+        n.seatCarry = prev.name;
+      });
+    } catch (_) {}
+    // ✋ 운용이 직접 충당 불필요로 처리한 줄
+    needs.forEach(n => {
+      if (!n || n.special) return;
+      const k = `${n.dia}|${n.name}`;
+      if (!Object.prototype.hasOwnProperty.call(manualNoNeed, k)) return;
+      n.noNeed = true;
+      n.rest = false;
+      n.manual = true;
+      n.manualKey = k;
+      n.manualNote = String(manualNoNeed[k] || "").trim();
+    });
     // 🚆 본인이 맡은 임시근무 → "임시·특수 근무"로 (맡은 사람 이름과 원래 교번을 같이 적어요). 문서 유고내역에는 안 넣어요
     recs.filter(isSelfTemp_).forEach(r => {
       const duty = String(changedCode[r.name] || r.dia || "").trim();
@@ -11197,6 +11226,7 @@ function FillStatusPanel({
       changes,
       opsLeaves,
       memo,
+      manualNoNeed,
       // 그날 처리할 건수 = 휴가자 + 🚆 임시·특수 근무 (휴가자가 없어도 임시열차만 있으면 보여야 해요)
       count: needs.filter(n => !n.vacancy).length,
       done: needs.filter(n => !n.vacancy).length > 0 && missing.length === 0 && unconfirmed.length === 0 && undecided.length === 0
@@ -11315,6 +11345,7 @@ function FillStatusPanel({
       changes: day.changes || [],
       opsLeaves: day.opsLeaves || [],
       memo: String(day.memo || "").trim(),
+      manualNoNeed: day.manualNoNeed || {},
       vacs: vacsOut,
       missing: day.missing,
       savedAt: new Date().toISOString(),
@@ -11970,6 +12001,99 @@ function FillStatusPanel({
       }
     }, "🔄 + 교번변경 추가 (해당 있을 때만)"));
   };
+  // ✋ 충당 불필요 수동 처리 창 - 저장 버튼을 눌러야 실제로 저장돼요 (다른 입력과 같아요)
+  const renderManualEdit_ = day => {
+    const m = manualEdit;
+    if (!m) return null;
+    const apply = remove => {
+      const cur = {
+        ...(day.manualNoNeed || {})
+      };
+      if (remove) delete cur[m.key];else cur[m.key] = String(m.reason || "").trim();
+      setDrafts(prev => ({
+        ...prev,
+        [m.dateStr]: {
+          ...(prev[m.dateStr] || {}),
+          __manual: cur
+        }
+      }));
+      setManualEdit(null);
+    };
+    const btn = (label, onClick, primary) => /*#__PURE__*/React.createElement("button", {
+      onClick,
+      style: {
+        display: "block",
+        width: "100%",
+        padding: "11px",
+        marginTop: "8px",
+        borderRadius: "10px",
+        border: primary ? "none" : "1px solid #ccc",
+        background: primary ? "#1b3a5c" : "#fff",
+        color: primary ? "#fff" : "#333",
+        fontSize: "15px",
+        fontWeight: 800,
+        cursor: "pointer"
+      }
+    }, label);
+    return /*#__PURE__*/React.createElement("div", {
+      key: "manual-edit",
+      onClick: () => setManualEdit(null),
+      style: {
+        position: "fixed",
+        inset: 0,
+        zIndex: 10050,
+        background: "rgba(0,0,0,0.4)",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        padding: "16px"
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      onClick: e => e.stopPropagation(),
+      style: {
+        background: "#fff",
+        borderRadius: "14px",
+        padding: "16px",
+        width: "100%",
+        maxWidth: "380px",
+        color: "#222"
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: "16px",
+        fontWeight: 800,
+        marginBottom: "4px"
+      }
+    }, m.label), /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: "13px",
+        color: "#777",
+        marginBottom: "10px"
+      }
+    }, "메울 근무가 없는 경우에만 써요 · 처리 후 저장을 눌러 주세요"), /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: "13px",
+        color: "#555",
+        marginBottom: "4px"
+      }
+    }, "사유 (문서 유고내역에 나와요)"), /*#__PURE__*/React.createElement("input", {
+      value: m.reason || "",
+      maxLength: 30,
+      placeholder: "예: 전병석 이어서 근무",
+      onChange: e => setManualEdit({
+        ...m,
+        reason: e.target.value
+      }),
+      style: {
+        width: "100%",
+        boxSizing: "border-box",
+        padding: "10px",
+        fontSize: "15px",
+        border: "1px solid #ccc",
+        borderRadius: "8px"
+      }
+    }), btn(m.has ? "又 사유 고치기" : "又 충당 불필요로 처리", () => apply(false), true), m.has && btn("↩️ 처리 취소 (다시 미충당으로)", () => apply(true)), btn("닫기", () => setManualEdit(null))));
+  };
   const renderDayColumn = (dateStr, isMain) => {
     const day = buildDay(dateStr, true);
     const headerColor = dateHeaderColor(dateStr, holidaySet);
@@ -12055,11 +12179,13 @@ function FillStatusPanel({
         if (n.vacancy) vacancyOf[n.name] = n;
       });
       const usedVacancy = new Set();
-      const line = (key, dia, text, extra, state, hl) => {
+      const line = (key, dia, text, extra, state, hl, onTap) => {
         const color = state === "wait" ? "#b26a00" : state === "gray" ? "#888" : state === "ok" ? "#1b3a5c" : "#c62828";
         return /*#__PURE__*/React.createElement("div", {
           key,
+          onClick: onTap || undefined,
           style: {
+            cursor: onTap ? "pointer" : undefined,
             display: "flex",
             alignItems: "center",
             gap: "8px",
@@ -12118,6 +12244,9 @@ function FillStatusPanel({
         let extra = null;
         // 비번을 전날 야간 충당자가 이어서 하면 누가 하는지 적어요 (대4~·휴·일반 교번 모두)
         if (fr && fr.nightCarry) extra = `${fr.label} ${fr.emp.name} (전일 ${fr.carryFrom} 충당)`;
+        // 🚚 자리 이동 첫날 비번은 이전 주인이 이어서
+        if (n.seatCarry) extra = `${n.seatCarry} (전일 ${n.dia.replace(/~$/, "d")} 이어서)`;
+        if (n.manual) extra = `${n.manualNote || "충당 불필요"} ✋`;
         if (vac) {
           usedVacancy.add(vac);
           // 그 사람 원래 교번(예: 15d)이 비면, 그걸 채워야 ✓
@@ -12127,12 +12256,22 @@ function FillStatusPanel({
         if (state === "ok" && notConfirmed) state = "wait";
         // 휴충당으로 메워진 줄은 연한 붉은색으로 표시해요
         const byHyu = fr && (fr.group === "휴충당" || fr.nightCarry && /^휴/.test(String(fr.code || ""))) || vac && rowByFill[vac.dia] && rowByFill[vac.dia].group === "휴충당";
-        out.push(line("n" + i, n.special ? "🚆 " + n.dia : n.dia, n.special && /~$/.test(n.dia) ? fr && fr.nightCarry ? extra : "" : n.special || n.name === n.type ? n.name : `${n.name} (${n.type})`, n.special ? null : extra, state, byHyu));
+        // ✋ 미충당 줄(또는 직접 처리한 줄)을 누르면 "충당 불필요" 처리 창
+        const canManual = !n.special && !n.vacancy && (n.manual || state === "miss");
+        const tap = canManual ? () => setManualEdit({
+          dateStr,
+          key: `${n.dia}|${n.name}`,
+          label: n.name === n.type ? `${n.dia} ${n.name}` : `${n.dia} ${n.name} (${n.type})`,
+          reason: n.manual ? n.manualNote : "",
+          has: !!n.manual
+        }) : null;
+        out.push(line("n" + i, n.special ? "🚆 " + n.dia : n.dia, n.special && /~$/.test(n.dia) ? fr && fr.nightCarry ? extra : "" : n.special || n.name === n.type ? n.name : `${n.name} (${n.type})`, n.special ? null : extra, state, byHyu, tap));
       });
       // 비번 휴가 기록 없이 비게 된 교번이 있으면 맨 아래에
       day.needs.forEach((n, i) => {
         if (n.vacancy && !usedVacancy.has(n)) out.push(line("o" + i, n.dia, `${n.name} (${n.type} 충당)`, null, rowByFill[n.dia] ? "ok" : "miss"));
       });
+      if (manualEdit && manualEdit.dateStr === dateStr) out.push(renderManualEdit_(day));
       return out;
     })()), day.rows.some(r => r.group === "대기" || r.group === "S" || r.group === "휴충당") && /*#__PURE__*/React.createElement("div", {
       style: {
@@ -12443,6 +12582,12 @@ function FillStatusPanel({
       // 대기(대N)·S교번 휴가처럼 메울 근무가 없는 줄은 충당2에 "又" (쉬는 날 휴N은 빈칸)
       if (n.noNeed) {
         if (!n.rest) out.c2n = "又";
+        // 🚚 자리 이동 첫날 비번 - 전날 야간을 탄 이전 주인이 이어서 했어요
+        if (n.seatCarry) {
+          out.c1n = n.seatCarry;
+          out.c1d = n.dia;
+        }
+        if (n.manual && n.manualNote) out.c1n = n.manualNote;
         return out;
       }
       const r = coverOf(n.dia);
