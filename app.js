@@ -4073,8 +4073,9 @@ function MainScreen({
   };
   useEffect(() => {
     let cancelled = false;
-    fetchHolidays(viewYear).then(set => {
-      if (!cancelled) setHolidaySet(set);
+    // 📅 보고 있는 해만이 아니라 앞뒤 해 공휴일도 같이 (12월에 1월 1일 충당 현황을 볼 때 휴일로 인식 - S교번 등)
+    Promise.all([viewYear - 1, viewYear, viewYear + 1].map(y => fetchHolidays(y))).then(sets => {
+      if (!cancelled) setHolidaySet(new Set(sets.flatMap(st => Array.from(st || []))));
     });
     return () => {
       cancelled = true;
