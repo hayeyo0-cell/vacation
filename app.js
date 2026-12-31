@@ -834,6 +834,189 @@ function fetchEmployeesWithRetry(retries = 3, delayMs = 700) {
 }
 
 /* ------------------------------------------------------------------ */
+/* 👆 지문·얼굴 인식으로 잠금 해제 (WebAuthn) - 이 기기에만 저장, Firestore 사용 없음      */
+/*  생체인식은 "이 폰에 저장된 PIN을 대신 넣어주는" 편의 기능이에요. 승인·한 기기 규칙은 그대로.   */
+/*  PIN이 바뀌면(재설정 등) 자동으로 꺼져요 - PIN 변경 메뉴로 바꾼 경우만 이어서 써요.            */
+/* ------------------------------------------------------------------ */
+const BIO_KEY_ = id => "vac_bio_" + (window.APP_STORAGE_SUFFIX || "") + "_" + id;
+const BIO_ASKED_KEY_ = id => "vac_bio_asked_" + (window.APP_STORAGE_SUFFIX || "") + "_" + id;
+const bioPinTag_ = (id, pin) => {
+  let h = 5381;
+  const t = String(id) + "|" + String(pin);
+  for (let i = 0; i < t.length; i++) h = (h * 33 ^ t.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+};
+const bioB64_ = buf => btoa(String.fromCharCode.apply(null, Array.from(new Uint8Array(buf))));
+const bioUnB64_ = str => Uint8Array.from(atob(str), c => c.charCodeAt(0));
+const bioRand_ = () => {
+  const a = new Uint8Array(32);
+  crypto.getRandomValues(a);
+  return a;
+};
+function bioSupported_() {
+  try {
+    if (!window.PublicKeyCredential || !navigator.credentials || !PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable) return Promise.resolve(false);
+    return PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().catch(() => false);
+  } catch (e) {
+    return Promise.resolve(false);
+  }
+}
+function bioGet_(id) {
+  try {
+    return JSON.parse(localStorage.getItem(BIO_KEY_(id)) || "null");
+  } catch (e) {
+    return null;
+  }
+}
+// 켜져 있고, 등록할 때 PIN과 지금 PIN이 같을 때만 써요
+function bioEnabledFor_(auth) {
+  const b = auth && auth.id ? bioGet_(auth.id) : null;
+  return !!(b && b.credId && b.tag === bioPinTag_(auth.id, auth.pin));
+}
+function bioOff_(id) {
+  try {
+    localStorage.removeItem(BIO_KEY_(id));
+  } catch (e) {}
+}
+function bioRetag_(id, pin) {
+  const b = bioGet_(id);
+  if (!b) return;
+  try {
+    localStorage.setItem(BIO_KEY_(id), JSON.stringify({
+      ...b,
+      tag: bioPinTag_(id, pin)
+    }));
+  } catch (e) {}
+}
+function bioRegister_(auth) {
+  const uid = new TextEncoder().encode(String(auth.id) + (window.APP_STORAGE_SUFFIX || "")).slice(0, 64);
+  return navigator.credentials.create({
+    publicKey: {
+      challenge: bioRand_(),
+      rp: {
+        name: "D휴가"
+      },
+      user: {
+        id: uid,
+        name: auth.name || String(auth.id),
+        displayName: auth.name || String(auth.id)
+      },
+      pubKeyCredParams: [{
+        type: "public-key",
+        alg: -7
+      }, {
+        type: "public-key",
+        alg: -257
+      }],
+      authenticatorSelection: {
+        authenticatorAttachment: "platform",
+        userVerification: "required",
+        residentKey: "discouraged"
+      },
+      timeout: 60000,
+      attestation: "none"
+    }
+  }).then(cred => {
+    if (!cred) throw new Error("등록이 취소됐어요");
+    localStorage.setItem(BIO_KEY_(auth.id), JSON.stringify({
+      credId: bioB64_(cred.rawId),
+      tag: bioPinTag_(auth.id, auth.pin),
+      at: new Date().toISOString()
+    }));
+    return true;
+  });
+}
+function bioVerify_(auth) {
+  const b = bioGet_(auth.id);
+  if (!b || !b.credId) return Promise.reject(new Error("no-bio"));
+  return navigator.credentials.get({
+    publicKey: {
+      challenge: bioRand_(),
+      allowCredentials: [{
+        type: "public-key",
+        id: bioUnB64_(b.credId),
+        transports: ["internal"]
+      }],
+      userVerification: "required",
+      timeout: 60000
+    }
+  }).then(a => {
+    if (!a) throw new Error("cancel");
+    return true;
+  });
+}
+// 👆 내 휴가현황 아래 - 지문으로 잠금 해제 켜기/끄기 (지원하는 폰에서만 보여요)
+function BioToggleBox({
+  auth
+}) {
+  const [ok, setOk] = useState(false);
+  const [on, setOn] = useState(() => bioEnabledFor_(auth));
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    bioSupported_().then(setOk);
+  }, []);
+  if (!ok || !auth || !auth.id || !auth.pin) return null;
+  const toggle = () => {
+    if (busy) return;
+    if (on) {
+      bioOff_(auth.id);
+      setOn(false);
+      return;
+    }
+    setBusy(true);
+    bioRegister_(auth).then(() => setOn(true)).catch(() => alert("지문 등록을 못 했어요. 다시 시도해주세요.")).finally(() => setBusy(false));
+  };
+  return /*#__PURE__*/React.createElement("div", {
+    onClick: toggle,
+    style: {
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "space-between",
+      marginTop: "12px",
+      padding: "12px 14px",
+      border: "1px solid #e0e0e0",
+      borderRadius: "12px",
+      background: "#fff",
+      cursor: "pointer"
+    }
+  }, /*#__PURE__*/React.createElement("span", {
+    style: {
+      fontSize: "15px",
+      fontWeight: 700,
+      color: "#333"
+    }
+  }, "👆 지문으로 잠금 해제", /*#__PURE__*/React.createElement("span", {
+    style: {
+      display: "block",
+      fontSize: "12px",
+      fontWeight: 400,
+      color: "#888",
+      marginTop: "2px"
+    }
+  }, busy ? "등록 중..." : "이 폰에서만 써요 · PIN은 그대로 있어요")), /*#__PURE__*/React.createElement("span", {
+    style: {
+      width: "44px",
+      height: "24px",
+      borderRadius: "12px",
+      background: on ? "#1E88E5" : "#ccc",
+      position: "relative",
+      flexShrink: 0,
+      transition: "background .2s"
+    }
+  }, /*#__PURE__*/React.createElement("span", {
+    style: {
+      position: "absolute",
+      top: "3px",
+      left: on ? "23px" : "3px",
+      width: "18px",
+      height: "18px",
+      borderRadius: "50%",
+      background: "#fff",
+      transition: "left .2s"
+    }
+  })));
+}
+/* ------------------------------------------------------------------ */
 /* 로컬 저장소 헬퍼 (PIN은 기기에만 저장)                                */
 /* ------------------------------------------------------------------ */
 const STORAGE_KEY = "vacation_auth" + (window.APP_STORAGE_SUFFIX || "");
@@ -1381,6 +1564,46 @@ function App() {
   const [loginTarget, setLoginTarget] = useState(null);
   const [resetTarget, setResetTarget] = useState(null); // 🆕 PIN 재설정을 요청한 사람 (기다리는 화면용)
   const [pinError, setPinError] = useState("");
+  // 👆 지문 잠금 해제 - PIN 화면에 들어오면 자동으로 한 번 띄우고, 직접 PIN으로 들어오면 한 번만 등록을 물어봐요
+  const bioOfferRef = useRef(false);
+  const bioAutoRef = useRef("");
+  const [bioOn, setBioOn] = useState(false);
+  const tryBio_ = () => {
+    const lt = loginTarget;
+    if (!lt) return;
+    bioVerify_(lt).then(() => handleLoginPin(lt.pin, true)).catch(() => {});
+  };
+  useEffect(() => {
+    if (step !== "loginPin" || !loginTarget) return;
+    const en = bioEnabledFor_(loginTarget);
+    setBioOn(en);
+    if (en && bioAutoRef.current !== loginTarget.id) {
+      bioAutoRef.current = loginTarget.id;
+      setTimeout(tryBio_, 250);
+    }
+    // eslint-disable-next-line
+  }, [step, loginTarget && loginTarget.id]);
+  useEffect(() => {
+    if (step !== "main" || !bioOfferRef.current) return;
+    bioOfferRef.current = false;
+    const lt = loginTarget;
+    if (!lt || !lt.id || !lt.pin) return;
+    bioSupported_().then(ok => {
+      let asked = false;
+      try {
+        asked = !!localStorage.getItem(BIO_ASKED_KEY_(lt.id));
+      } catch (e) {}
+      if (!ok || asked || bioEnabledFor_(lt)) return;
+      try {
+        localStorage.setItem(BIO_ASKED_KEY_(lt.id), "1");
+      } catch (e) {}
+      setTimeout(() => {
+        if (!confirm("👆 다음부터 지문(또는 얼굴)으로 열까요?\n\n이 폰에서만 써요. PIN은 그대로 있어요.\n(나중에 '내 휴가현황' 맨 아래에서 켜고 끌 수 있어요)")) return;
+        bioRegister_(lt).then(() => alert("등록했어요. 다음부터 지문으로 열 수 있어요.")).catch(() => alert("지문 등록을 못 했어요.\n'내 휴가현황' 맨 아래에서 다시 켤 수 있어요."));
+      }, 700);
+    });
+    // eslint-disable-next-line
+  }, [step]);
   const [firstPin, setFirstPin] = useState(""); // PIN 최초 설정 시 재입력 확인용
 
   // PWA 설치 배너 관련
@@ -1643,6 +1866,7 @@ function App() {
       } : a);
       saveLocalAuth(updated);
       setLocalAuth(updated);
+      bioRetag_(loginTarget.id, newPin); // 👆 PIN 변경 메뉴로 바꾼 거면 지문은 그대로 이어서 써요
       setLoginTarget({
         ...loginTarget,
         pin: newPin
@@ -1656,7 +1880,7 @@ function App() {
     setStep("loginPin");
     setPinError("");
   };
-  const handleLoginPin = pin => {
+  const handleLoginPin = (pin, viaBio) => {
     const lockMin = pinLockLeftMin_(getPinLock_(loginTarget.id));
     if (lockMin) {
       setPinError(pinLockedText_(lockMin));
@@ -1667,6 +1891,7 @@ function App() {
       return;
     }
     clearPinLockLocal_(loginTarget.id);
+    if (!viaBio) bioOfferRef.current = true; // 👆 직접 PIN으로 들어왔으면 지문 등록을 한 번 물어봐요
 
     // 🆕 예전(이 기능 생기기 전)에 등록한 사람은 서버에 PIN 해시가 없을 수 있어요.
     // 정상적으로 로그인에 성공한 이 순간, 조용히 백그라운드로 해시를 채워둬서
@@ -2176,9 +2401,15 @@ function App() {
     }, /*#__PURE__*/React.createElement("div", {
       style: styles.title
     }, loginTarget.name, "님, PIN을 입력해주세요"), /*#__PURE__*/React.createElement(PinPad, {
-      onComplete: handleLoginPin,
+      onComplete: pin => handleLoginPin(pin),
       error: pinError
-    }), /*#__PURE__*/React.createElement("button", {
+    }), bioOn && /*#__PURE__*/React.createElement("button", {
+      style: {
+        ...styles.button,
+        marginTop: "16px"
+      },
+      onClick: tryBio_
+    }, "👆 지문으로 다시 시도"), /*#__PURE__*/React.createElement("button", {
       style: {
         ...styles.button,
         border: "none",
@@ -9006,6 +9237,8 @@ function MyVacationsPanel({
     }, "확인완료 · 취소는 관리자에게 문의해주세요"));
   }), onChangePin && /*#__PURE__*/React.createElement(PinChangeBox, {
     onChangePin: onChangePin
+  }), onChangePin && currentUser && currentUser.pin && /*#__PURE__*/React.createElement(BioToggleBox, {
+    auth: currentUser
   }), /*#__PURE__*/React.createElement("button", {
     style: modal.closeBtn,
     onClick: onClose
