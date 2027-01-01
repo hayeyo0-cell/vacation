@@ -15591,7 +15591,12 @@ function RosterChangePanel({
     const e = (LAST_RAW_EMPLOYEES || []).find(x => x.id === slotId);
     return e ? e.name : null;
   };
-  const groupReflected = group => group.every(c => (sheetNameOf(c.slotId) || "") === (c.newName || ""));
+  // 그 뒤 날짜에 같은 자리를 또 바꾼 예약이 이미 적용됐으면(예: 다음 달 소속 이동) 이 예약은 끝난 걸로 봐요
+  const supersededBy_ = c => {
+    const td = todayStr();
+    return (items || []).some(x => x !== c && x.slotId === c.slotId && (!x.branch || !c.branch || x.branch === c.branch) && (x.date || "") > (c.date || "") && (x.date || "") <= td);
+  };
+  const groupReflected = group => group.every(c => (sheetNameOf(c.slotId) || "") === (c.newName || "") || supersededBy_(c));
   const saveAll = next => window.SystemAPI.saveRosterChanges(next).then(() => {
     setRosterChanges_(next);
     setItems(next);
