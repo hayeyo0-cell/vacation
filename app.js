@@ -15596,7 +15596,9 @@ function RosterChangePanel({
     const td = todayStr();
     return (items || []).some(x => x !== c && x.slotId === c.slotId && (!x.branch || !c.branch || x.branch === c.branch) && (x.date || "") > (c.date || "") && (x.date || "") <= td);
   };
-  const groupReflected = group => group.every(c => (sheetNameOf(c.slotId) || "") === (c.newName || "") || supersededBy_(c));
+  // 새 주인이 지금 시트에 아예 없으면(다른 소속으로 옮김·퇴직 등) 고칠 게 없으니 끝난 걸로 봐요
+  const goneFromSheet_ = c => !!c.newName && (LAST_RAW_EMPLOYEES || []).length > 0 && !(LAST_RAW_EMPLOYEES || []).some(e => e.name === c.newName && (!c.branch || !e.branch || e.branch === c.branch));
+  const groupReflected = group => group.every(c => (sheetNameOf(c.slotId) || "") === (c.newName || "") || supersededBy_(c) || goneFromSheet_(c));
   const saveAll = next => window.SystemAPI.saveRosterChanges(next).then(() => {
     setRosterChanges_(next);
     setItems(next);
