@@ -642,7 +642,7 @@
   //  쓸 때는 예전 문서(hyuchungdang_requests)와 날짜 문서에 같이 써요(한 번에 묶어서) → 내 신청 조회는 예전 문서로(싸요).
   //  옮기기(migrateToDays)가 끝난 뒤 USE_HYU_DAY_READS = true 로 바꾸면 기간 읽기가 날짜 문서로 바뀌어요.
   const HYU_DAY_COLLECTION = "hyu_days";
-  const USE_HYU_DAY_READS = false;
+  const USE_HYU_DAY_READS = true;
   const hyuDateOf_ = (id, data) => (data && data.date) || ((String(id).match(/(\d{4}-\d{2}-\d{2})$/) || [])[1] || "");
   const hyuDayRef_ = (date) => doc(db, HYU_DAY_COLLECTION, date);
   // ID 끝에 날짜가 없는 옛 기록이면 예전 문서에서 날짜를 한 번 읽어와요
@@ -952,7 +952,7 @@
   window.dispatchEvent(new Event("firestore-ready"));
 </script>
 
-<script src="app.js?v=20270102hyu1"></script>
+<script src="app.js?v=20270102hyu2"></script>
 
 <script>
   if ("serviceWorker" in navigator) {
