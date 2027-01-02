@@ -3310,6 +3310,22 @@ function hyuRangeCached_(from, to) {
     return data.slice();
   });
 }
+// 💾 충당표 임시저장 - draft:true면 운용끼리만 보는 임시본이고, 교번앱은 pub(마지막 확정본)만 봐요
+function fillPubOf_(d) {
+  if (!d) return null;
+  return d.draft ? d.pub || null : d;
+}
+function fillStrip_(d) {
+  if (!d) return null;
+  const {
+    draft,
+    pub,
+    draftAt,
+    draftBy,
+    ...rest
+  } = d;
+  return rest;
+}
 const VacFacade = {
   getByDate(dateStr, branch) {
     return USE_DAY_DOCS ? window.VacationDayAPI.getByDate(dateStr, branch) : window.VacationAPI.getByDate(dateStr, branch);
@@ -11470,7 +11486,7 @@ function FillStatusPanel({
   const anyDirty = () => Object.keys(drafts).some(isDirty);
   // 🔗 어떤 날을 저장하면, 이미 저장돼 있는 다음 날의 "자동 줄"(전날 야간 이어서 하는 비번·대기휴무 등)도 같이 맞춰요
   //    예) 12/9 대6이 노조로 빠지면 12/10 대6~의 "22~ 연속"이 저절로 지워져요 (교번앱에도 바로 반영)
-  const syncNextDayAuto_ = dateStr => {
+  const syncNextDayAuto_ = (dateStr, asDraft) => {
     try {
       const nd = addDays(dateStr, 1);
       const ns = fillDays[nd];
@@ -11513,13 +11529,22 @@ function FillStatusPanel({
         }
       });
       if (!changed) return;
-      const ndata = {
+      // 💾 오늘을 임시저장하면 내일도 임시본으로, 내일이 이미 임시본이면 임시본만 고쳐요 (교번앱·알림은 확정 때)
+      const nDraft = !!(asDraft || ns.draft);
+      const ndata = nDraft ? {
+        ...ns,
+        rows: newRows,
+        missing: nday.missing,
+        draft: true,
+        pub: ns.draft ? ns.pub || null : fillStrip_(ns),
+        draftAt: ns.draft && ns.draftAt ? ns.draftAt : new Date().toISOString()
+      } : {
         ...ns,
         rows: newRows,
         missing: nday.missing
       };
       window.FillAPI.saveDay(branch, nd, ndata).then(() => {
-        sendFillPush_(branch, nd, ns.rows, newRows, fillPushAllow_);
+        if (!nDraft) sendFillPush_(branch, nd, ns.rows, newRows, fillPushAllow_);
         setFillDays(prev => ({
           ...prev,
           [nd]: ndata
@@ -11529,7 +11554,8 @@ function FillStatusPanel({
       console.warn("다음 날 자동 줄 맞추기 실패:", err);
     }
   };
-  const handleSave = dateStr => {
+  const handleSave = (dateStr, asDraft) => {
+    if (!asDraft && !confirm(`${dateStr} 충당을 확정할까요?\n\n기관사 교번앱에 바로 반영되고 충당 알림이 가요.`)) return;
     if (!shiftOf(dateStr)) {
       alert("운용 조(갑·을·병)를 먼저 골라주세요.");
       return;
@@ -11589,15 +11615,27 @@ function FillStatusPanel({
       savedByUser: currentUser.name
     };
     setSavingDate(dateStr);
-    const oldRows = fillDays[dateStr] && fillDays[dateStr].rows || {};
-    window.FillAPI.saveDay(branch, dateStr, data).then(() => {
-      sendFillPush_(branch, dateStr, oldRows, rowsOut, fillPushAllow_);
-      sendChangePush_(branch, dateStr, fillDays[dateStr] && fillDays[dateStr].changes || [], data.changes, fillPushAllow_);
+    // 💾 알림은 "교번앱에 나가 있던 것(마지막 확정본)"과 비교해서 보내요
+    const prevDay = fillDays[dateStr] || null;
+    const prevPub = fillPubOf_(prevDay);
+    const oldRows = prevPub && prevPub.rows || {};
+    const saveData = asDraft ? {
+      ...data,
+      draft: true,
+      pub: prevPub ? fillStrip_(prevPub) : null,
+      draftAt: new Date().toISOString(),
+      draftBy: currentUser.name
+    } : data;
+    window.FillAPI.saveDay(branch, dateStr, saveData).then(() => {
+      if (!asDraft) {
+        sendFillPush_(branch, dateStr, oldRows, rowsOut, fillPushAllow_);
+        sendChangePush_(branch, dateStr, prevPub && prevPub.changes || [], data.changes, fillPushAllow_);
+      }
       setFillDays(prev => ({
         ...prev,
-        [dateStr]: data
+        [dateStr]: saveData
       }));
-      syncNextDayAuto_(dateStr);
+      syncNextDayAuto_(dateStr, asDraft);
       setDrafts(prev => {
         const n = {
           ...prev
@@ -11605,6 +11643,10 @@ function FillStatusPanel({
         delete n[dateStr];
         return n;
       });
+      if (asDraft) {
+        alert(`${dateStr} 임시저장했어요.\n운용끼리만 보여요 · 교번앱에는 확정할 때 나가요.`);
+        return;
+      }
       alert(day.missing.length || day.undecided.length ? `${dateStr} 저장했어요.${day.missing.length ? `\n아직 충당 안 된 교번: ${day.missing.join(", ")}` : ""}${day.undecided.length ? `\n아직 안 정한 대기: ${day.undecided.join(", ")}` : ""}` : `${dateStr} 저장했어요. 모두 충당됐어요 ✅`);
     }).catch(err => alert("저장 실패: " + (err && err.message ? err.message : err))).finally(() => setSavingDate(null));
   };
@@ -12328,6 +12370,44 @@ function FillStatusPanel({
       }
     }), btn(m.has ? "又 사유 고치기" : "又 충당 불필요로 처리", () => apply(false), true), m.has && btn("↩️ 처리 취소 (다시 미충당으로)", () => apply(true)), btn("닫기", () => setManualEdit(null))));
   };
+  // 💾 그날 충당표가 임시저장인지 확정인지 (날짜 화면 맨 위)
+  const renderPubStatus_ = dateStr => {
+    const d = fillDays[dateStr];
+    if (!d || !d.savedAt && !d.draft) return null;
+    const hm = iso => {
+      try {
+        const t = new Date(iso);
+        return `${t.getMonth() + 1}/${t.getDate()} ${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
+      } catch (e) {
+        return "";
+      }
+    };
+    const box = (bg, bd, color, title, sub) => /*#__PURE__*/React.createElement("div", {
+      style: {
+        background: bg,
+        border: `1px solid ${bd}`,
+        borderRadius: "10px",
+        padding: "8px 12px",
+        marginBottom: "8px"
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: "14px",
+        fontWeight: 800,
+        color
+      }
+    }, title), sub && /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: "12px",
+        color,
+        opacity: 0.85,
+        marginTop: "2px"
+      }
+    }, sub));
+    if (d.draft && d.pub) return box("#FAEEDA", "#EF9F27", "#633806", "✏️ 확정 후 고친 내용이 임시저장돼 있어요", `교번앱에는 전에 확정한 내용이 보여요 · 다시 확정하면 바뀌어요${d.draftBy ? ` (${hm(d.draftAt)} ${d.draftBy})` : ""}`);
+    if (d.draft) return box("#FAEEDA", "#EF9F27", "#633806", "💾 임시저장 · 아직 교번앱에 안 나갔어요", d.draftBy ? `${hm(d.draftAt)} ${d.draftBy} 임시저장` : "");
+    return box("#E6F4EA", "#9FD3AE", "#1b6e3a", `📢 확정 · 교번앱 반영됨${d.shift ? ` (${d.shift} ${hm(d.savedAt)})` : ""}`, "");
+  };
   const renderDayColumn = (dateStr, isMain) => {
     const day = buildDay(dateStr, true);
     const headerColor = dateHeaderColor(dateStr, holidaySet);
@@ -12389,7 +12469,7 @@ function FillStatusPanel({
         padding: "2px 10px",
         background: day.done ? "#1caa5c" : "#e08a20"
       }
-    }, day.done ? `확정 ${day.count}` : day.doneCount > 0 ? `신청 ${day.count} · 확정 ${day.doneCount}` : `신청 ${day.count}`)), day.count === 0 ? /*#__PURE__*/React.createElement("div", {
+    }, day.done ? `확정 ${day.count}` : day.doneCount > 0 ? `신청 ${day.count} · 확정 ${day.doneCount}` : `신청 ${day.count}`)), renderPubStatus_(dateStr), day.count === 0 ? /*#__PURE__*/React.createElement("div", {
       style: {
         textAlign: "center",
         color: "#aaa",
@@ -12751,8 +12831,19 @@ function FillStatusPanel({
         opacity: saving ? 0.6 : 1
       },
       disabled: saving,
-      onClick: () => handleSave(dateStr)
-    }, saving ? "저장 중..." : isDirty(dateStr) || shiftChanged_(dateStr) ? "저장 (교번앱에 반영) •" : "저장 (교번앱에 반영)"), /*#__PURE__*/React.createElement("button", {
+      onClick: () => handleSave(dateStr, false)
+    }, saving ? "저장 중..." : isDirty(dateStr) || shiftChanged_(dateStr) || fillDays[dateStr] && fillDays[dateStr].draft ? "📢 확정 (교번앱 반영) •" : "📢 확정 (교번앱 반영)"), /*#__PURE__*/React.createElement("button", {
+      style: {
+        ...styles.button,
+        marginTop: "8px",
+        display: "block",
+        marginLeft: "auto",
+        marginRight: "auto",
+        opacity: saving ? 0.6 : 1
+      },
+      disabled: saving,
+      onClick: () => handleSave(dateStr, true)
+    }, "💾 임시저장 (운용끼리만)"), /*#__PURE__*/React.createElement("button", {
       style: {
         ...styles.button,
         marginTop: "8px",
@@ -14377,9 +14468,15 @@ ${scope} .pt{text-align:right;font-size:9px;color:#777;margin-top:1.5mm}`;
     const key = `${viewYear}-${pad2(viewMonth + 1)}-${pad2(d)}`;
     const day = buildDay(key, false);
     const n = day.count;
+    const isDraft_ = !!(fillDays[key] && fillDays[key].draft);
     return /*#__PURE__*/React.createElement("div", {
       key: i,
-      style: cal.dayCell(key === todayKey),
+      style: {
+        ...cal.dayCell(key === todayKey),
+        ...(isDraft_ ? {
+          boxShadow: "inset 0 0 0 2px #EF9F27"
+        } : {})
+      },
       onClick: () => {
         setDrafts({});
         setSelectedDate(key);
@@ -14394,7 +14491,7 @@ ${scope} .pt{text-align:right;font-size:9px;color:#777;margin-top:1.5mm}`;
         fontWeight: 800,
         color: n === 0 ? "#9aa1a9" : day.done ? "#1caa5c" : day.doneCount > 0 ? "#0F6E56" : "#b26a00"
       }
-    }, n > 0 && day.done ? "확정" : n > 0 && day.doneCount > 0 ? `확정${day.doneCount}` : "신청"), /*#__PURE__*/React.createElement("div", {
+    }, isDraft_ ? "💾임시" : n > 0 && day.done ? "확정" : n > 0 && day.doneCount > 0 ? `확정${day.doneCount}` : "신청"), /*#__PURE__*/React.createElement("div", {
       style: cal.dayBadge(n === 0 ? "#b8bec6" : day.done ? "#1caa5c" : "#e08a20")
     }, n));
   }))), /*#__PURE__*/React.createElement("div", {
