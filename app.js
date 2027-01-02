@@ -10944,7 +10944,32 @@ function ReadMeterBadge_() {
       fontSize: "13px",
       color: "#999"
     }
-  }, "아직 읽은 기록이 없어요"), /*#__PURE__*/React.createElement("div", {
+  }, "아직 읽은 기록이 없어요"), window.HyuchungdangAPI && window.HyuchungdangAPI.migrateToDays && /*#__PURE__*/React.createElement("div", {
+    style: {
+      marginTop: "12px",
+      padding: "10px",
+      borderRadius: "10px",
+      background: "#f5f7fa",
+      fontSize: "13px",
+      color: "#444"
+    }
+  }, "📉 휴충당 읽기: ", /*#__PURE__*/React.createElement("b", null, window.HyuchungdangAPI.readsFromDays && window.HyuchungdangAPI.readsFromDays() ? "날짜별 문서 (새 방식)" : "신청별 문서 (예전 방식)"), /*#__PURE__*/React.createElement("button", {
+    onClick: () => {
+      if (!confirm("휴충당 기록을 날짜별 문서(hyu_days)로 옮길까요?\n\n예전 기록은 그대로 두고 복사만 해요. 여러 번 눌러도 괜찮아요.")) return;
+      window.HyuchungdangAPI.migrateToDays().then(r => alert(`옮기기 끝!\n신청 ${r.records}건 → 날짜 문서 ${r.days}개\n날짜 문서 안 기록 ${r.inDays}건${r.skipped ? `\n⚠️ 날짜를 몰라서 못 옮긴 기록 ${r.skipped}건` : ""}\n\n${r.records - r.skipped === r.inDays ? "✅ 건수가 맞아요. index.html의 USE_HYU_DAY_READS를 true로 바꿔서 올려주세요." : "⚠️ 건수가 안 맞아요. 캡처해서 알려주세요."}`)).catch(e => alert("옮기기 실패: " + (e && e.message ? e.message : e)));
+    },
+    style: {
+      display: "block",
+      width: "100%",
+      marginTop: "8px",
+      padding: "9px",
+      borderRadius: "8px",
+      border: "1px solid #c8ccd2",
+      background: "#fff",
+      fontWeight: 700,
+      fontSize: "13px"
+    }
+  }, "🚚 휴충당 날짜별 문서로 옮기기 (복사)")), /*#__PURE__*/React.createElement("div", {
     style: {
       display: "flex",
       gap: "8px",

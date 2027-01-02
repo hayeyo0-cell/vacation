@@ -637,20 +637,54 @@
     },
   };
 
+  // 📉 휴충당 날짜별 문서 - hyu_days/{날짜} = { date, entries: { 신청ID: 기록 } }
+  //  화면에서 기간으로 읽을 때(충당 현황·휴충당 관리·모아보기) 신청 수가 아니라 "날짜 수"만큼만 읽어요.
+  //  쓸 때는 예전 문서(hyuchungdang_requests)와 날짜 문서에 같이 써요(한 번에 묶어서) → 내 신청 조회는 예전 문서로(싸요).
+  //  옮기기(migrateToDays)가 끝난 뒤 USE_HYU_DAY_READS = true 로 바꾸면 기간 읽기가 날짜 문서로 바뀌어요.
+  const HYU_DAY_COLLECTION = "hyu_days";
+  const USE_HYU_DAY_READS = false;
+  const hyuDateOf_ = (id, data) => (data && data.date) || ((String(id).match(/(\d{4}-\d{2}-\d{2})$/) || [])[1] || "");
+  const hyuDayRef_ = (date) => doc(db, HYU_DAY_COLLECTION, date);
+  // ID 끝에 날짜가 없는 옛 기록이면 예전 문서에서 날짜를 한 번 읽어와요
+  const hyuDateFor_ = async (id) => {
+    const d0 = hyuDateOf_(id);
+    if (d0) return d0;
+    try { const sn = await getDoc(doc(db, HYUCHUNGDANG_COLLECTION, id)); return sn.exists() ? (sn.data().date || "") : ""; } catch (e) { return ""; }
+  };
+  const hyuFlat_ = (snapDocs) => {
+    const out = [];
+    snapDocs.forEach((d) => {
+      const en = (d.data() || {}).entries || {};
+      Object.keys(en).forEach((id) => { if (en[id]) out.push({ id, ...en[id] }); });
+    });
+    return out;
+  };
+  // 날짜 문서 쪽에 같이 쓰기 (날짜를 알 수 있을 때만)
+  const hyuDayMerge_ = (batch, id, date, fields) => {
+    if (!date) return;
+    batch.set(hyuDayRef_(date), { date, entries: { [id]: fields } }, { merge: true });
+  };
   window.HyuchungdangAPI = {
     async listAll() {
+      if (USE_HYU_DAY_READS) return hyuFlat_((await getDocs(collection(db, HYU_DAY_COLLECTION))).docs);
       const snap = await getDocs(collection(db, HYUCHUNGDANG_COLLECTION));
       return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     },
     // 소속만 걸러서 조회 - 관리 화면(연간 집계까지 필요해서 날짜로는 못 좁힘)이 다른 소속 데이터까지
     // 같이 읽지 않게 해줘요
     async listAllForBranch(branch) {
+      if (USE_HYU_DAY_READS) return hyuFlat_((await getDocs(collection(db, HYU_DAY_COLLECTION))).docs).filter((r) => r.branch === branch);
       const q = query(collection(db, HYUCHUNGDANG_COLLECTION), where("branch", "==", branch));
       const snap = await getDocs(q);
       return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     },
     // 소속+날짜 범위로 좁혀서 조회 - 월별 화면(관리자용)이 전체를 다 읽지 않고 그 달만 읽게 해줘요
     async getByRange(startStr, endStr, branch) {
+      if (USE_HYU_DAY_READS) {
+        const q = query(collection(db, HYU_DAY_COLLECTION), where("date", ">=", startStr), where("date", "<=", endStr));
+        const list = hyuFlat_((await getDocs(q)).docs);
+        return branch ? list.filter((r) => r.branch === branch) : list;
+      }
       const constraints = [
         where("date", ">=", startStr),
         where("date", "<=", endStr),
@@ -661,12 +695,18 @@
       return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     },
     async listByDate(dateStr, branch) {
+      if (USE_HYU_DAY_READS) {
+        const snap = await getDoc(hyuDayRef_(dateStr));
+        const list = snap.exists() ? hyuFlat_([snap]) : [];
+        return branch ? list.filter((r) => r.branch === branch) : list;
+      }
       const constraints = [where("date", "==", dateStr)];
       if (branch) constraints.push(where("branch", "==", branch));
       const q = query(collection(db, HYUCHUNGDANG_COLLECTION), ...constraints);
       const snap = await getDocs(q);
       return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     },
+    // 내 신청 조회는 예전 문서(직원번호로 바로 찾아서 몇 건만 읽어요)
     async listMine(employeeId) {
       const q = query(collection(db, HYUCHUNGDANG_COLLECTION), where("employeeId", "==", employeeId));
       const snap = await getDocs(q);
@@ -683,40 +723,93 @@
       return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     },
     async request(id, data) {
-      await setDoc(doc(db, HYUCHUNGDANG_COLLECTION, id), {
-        ...data,
-        status: "신청중",
-        requestedAt: serverTimestamp(),
-      });
+      const rec = { ...data, status: "신청중", requestedAt: serverTimestamp() };
+      const batch = writeBatch(db);
+      batch.set(doc(db, HYUCHUNGDANG_COLLECTION, id), rec);
+      const date = hyuDateOf_(id, data);
+      // 날짜 문서는 그 신청을 통째로 새로 써요 (예전 값이 섞이지 않게)
+      if (date) {
+        batch.set(hyuDayRef_(date), { date, entries: { [id]: deleteField() } }, { merge: true });
+        batch.set(hyuDayRef_(date), { date, entries: { [id]: rec } }, { merge: true });
+      }
+      await batch.commit();
       return id;
     },
     async cancel(id) {
-      await updateDoc(doc(db, HYUCHUNGDANG_COLLECTION, id), {
-        status: "취소됨",
-        updatedAt: serverTimestamp(),
-      });
+      const fields = { status: "취소됨", updatedAt: serverTimestamp() };
+      const batch = writeBatch(db);
+      batch.update(doc(db, HYUCHUNGDANG_COLLECTION, id), fields);
+      hyuDayMerge_(batch, id, await hyuDateFor_(id), fields);
+      await batch.commit();
     },
     async update(id, patch) {
-      await updateDoc(doc(db, HYUCHUNGDANG_COLLECTION, id), {
-        ...patch,
-        updatedAt: serverTimestamp(),
-      });
+      const fields = { ...patch, updatedAt: serverTimestamp() };
+      const batch = writeBatch(db);
+      batch.update(doc(db, HYUCHUNGDANG_COLLECTION, id), fields);
+      // 날짜를 바꾸는 수정이면 옛 날짜 문서에서 빼고 새 날짜 문서로 옮겨요
+      const oldDate = await hyuDateFor_(id);
+      if (patch && patch.date && patch.date !== oldDate) {
+        const cur = await getDoc(doc(db, HYUCHUNGDANG_COLLECTION, id));
+        if (oldDate) batch.set(hyuDayRef_(oldDate), { entries: { [id]: deleteField() } }, { merge: true });
+        if (cur.exists()) batch.set(hyuDayRef_(patch.date), { date: patch.date, entries: { [id]: { ...cur.data(), ...fields } } }, { merge: true });
+      } else {
+        hyuDayMerge_(batch, id, oldDate, fields);
+      }
+      await batch.commit();
     },
     async remove(id) {
-      await deleteDoc(doc(db, HYUCHUNGDANG_COLLECTION, id));
+      const batch = writeBatch(db);
+      const date = await hyuDateFor_(id);
+      batch.delete(doc(db, HYUCHUNGDANG_COLLECTION, id));
+      if (date) batch.set(hyuDayRef_(date), { entries: { [id]: deleteField() } }, { merge: true });
+      await batch.commit();
     },
     async deleteOlderThan(cutoffDate) {
       const q = query(collection(db, HYUCHUNGDANG_COLLECTION), where("date", "<", cutoffDate));
       const snap = await getDocs(q);
       await Promise.all(snap.docs.map((d) => deleteDoc(doc(db, HYUCHUNGDANG_COLLECTION, d.id))));
+      const q2 = query(collection(db, HYU_DAY_COLLECTION), where("date", "<", cutoffDate));
+      const snap2 = await getDocs(q2);
+      await Promise.all(snap2.docs.map((d) => deleteDoc(d.ref)));
       return snap.docs.length;
     },
     async removeAllForBranch(branch) {
       const q = query(collection(db, HYUCHUNGDANG_COLLECTION), where("branch", "==", branch));
       const snap = await getDocs(q);
       await Promise.all(snap.docs.map((d) => deleteDoc(doc(db, HYUCHUNGDANG_COLLECTION, d.id))));
+      // 날짜 문서에서도 그 소속 기록을 빼요
+      const all = await getDocs(collection(db, HYU_DAY_COLLECTION));
+      await Promise.all(all.docs.map((d) => {
+        const en = (d.data() || {}).entries || {};
+        const del = {};
+        Object.keys(en).forEach((id) => { if (en[id] && en[id].branch === branch) del[id] = deleteField(); });
+        return Object.keys(del).length ? setDoc(d.ref, { entries: del }, { merge: true }) : null;
+      }));
       return snap.docs.length;
     },
+    // 🚚 한 번만: 예전 신청 문서를 날짜별 문서로 옮겨요 (날짜 문서는 예전 문서 기준으로 통째로 새로 써요)
+    async migrateToDays() {
+      const snap = await getDocs(collection(db, HYUCHUNGDANG_COLLECTION));
+      const byDate = {};
+      let skipped = 0;
+      snap.docs.forEach((d) => {
+        const data = d.data() || {};
+        const date = hyuDateOf_(d.id, data);
+        if (!date) { skipped++; return; }
+        (byDate[date] = byDate[date] || {})[d.id] = data;
+      });
+      const dates = Object.keys(byDate).sort();
+      for (let i = 0; i < dates.length; i += 400) {
+        const batch = writeBatch(db);
+        dates.slice(i, i + 400).forEach((date) => batch.set(hyuDayRef_(date), { date, entries: byDate[date] }));
+        await batch.commit();
+      }
+      // 옮긴 뒤 날짜 문서를 다시 읽어서 건수를 맞춰봐요
+      const check = hyuFlat_((await getDocs(collection(db, HYU_DAY_COLLECTION))).docs);
+      return { records: snap.docs.length, days: dates.length, skipped, inDays: check.length };
+    },
+    // 지금 읽기가 어느 쪽인지 (계측 화면 표시용)
+    readsFromDays() { return USE_HYU_DAY_READS; },
   };
 
   // 🆕 충당 현황 (운용이 지정한 충당표) - 소속·월별 문서 1개: fill_assignments/{소속}_{YYYY-MM}
@@ -859,7 +952,7 @@
   window.dispatchEvent(new Event("firestore-ready"));
 </script>
 
-<script src="app.js?v=20261230stats8"></script>
+<script src="app.js?v=20270102hyu1"></script>
 
 <script>
   if ("serviceWorker" in navigator) {
